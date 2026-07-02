@@ -7,3 +7,5 @@ class Const:
     data_root = r"D:\Qiao\dataset\StreamGaze"
 
     TEST = True
+
+    target_test_num = 10

@@ -31,6 +31,7 @@ class VideoTask:
 
 class DatasetAdapter:
     """Dataset-specific hooks used by the shared step-1 processing loop."""
+    data_name = ''
     title = ''
     completion_message = 'All videos processed!'
     create_output_dir = True
@@ -38,6 +39,11 @@ class DatasetAdapter:
     check_video_exists = False
     check_gaze_exists = True
     missing_gaze_includes_path = False
+
+    def __init__(self):
+        self.data_name = self.__class__.data_name
+        if not self.data_name:
+            raise ValueError(f"{self.__class__.__name__} must define data_name")
 
     def prepare(self):
         """Load shared metadata needed before iterating tasks."""
@@ -70,18 +76,20 @@ def build_fine_grained_action_data(annotations):
 
 
 class EgteaAdapter(DatasetAdapter):
+    data_name = 'egtea'
     title = 'EGTEA'
     create_output_dir = False
 
     def __init__(self):
-        self.base_dir = Path(PIPELINE_DIR) / "raw_gaze_dataset" / "egtea"
+        super().__init__()
+        self.base_dir = Path(PIPELINE_DIR) / "raw_gaze_dataset" / self.data_name
         self.video_dir = Path(self.base_dir) / "videos"
         self.gaze_dir = Path(self.base_dir) / "gaze_data"
         self.output_dir = None
         self.action_data = None
 
     def prepare(self):
-        self.output_dir = build_output_dir(data_name="etgea")
+        self.output_dir = build_output_dir(data_name=self.data_name)
         action_file_path = Path(self.base_dir) / "raw_annotations" / "action_labels.csv"
         if Path(action_file_path).exists():
             print("Loading action data...")
@@ -114,13 +122,15 @@ class EgteaAdapter(DatasetAdapter):
 
 
 class Ego4DAdapter(DatasetAdapter):
+    data_name = 'ego4d'
     title = 'Ego4D'
 
     def __init__(self):
-        self.base_dir = Path(PIPELINE_DIR) / "raw_gaze_dataset" / "ego4d" / "v2"
+        super().__init__()
+        self.base_dir = Path(PIPELINE_DIR) / "raw_gaze_dataset" / self.data_name / "v2"
         self.video_dir = Path(self.base_dir) / "gaze_videos" / "v2" / "full_scale"
         self.gaze_dir = Path(self.base_dir) / "gaze"
-        self.output_dir = Path(PIPELINE_DIR) / "final_data" / "ego4d" / "metadata"
+        self.output_dir = Path(PIPELINE_DIR) / "final_data" / self.data_name / "metadata"
 
     def prepare(self):
         print("Note: Ego4D processing without action data")
@@ -150,14 +160,16 @@ class Ego4DAdapter(DatasetAdapter):
 
 
 class EgoExoAdapter(DatasetAdapter):
+    data_name = 'egoexo'
     title = 'EgoExoLearn'
 
     def __init__(self):
+        super().__init__()
         self.base_dir = Path(PIPELINE_DIR) / "raw_gaze_dataset" / "egoexolearn" / "full"
         self.video_dir = self.base_dir
         self.gaze_dir = Path(self.base_dir) / "gazes_30fps_npy"
         self.annotation_dir = Path(self.base_dir) / "annotation"
-        self.output_dir = Path(PIPELINE_DIR) / "final_data" / "egoexo" / "metadata"
+        self.output_dir = Path(PIPELINE_DIR) / "final_data" / self.data_name / "metadata"
 
     def iter_tasks(self):
         video_files = sorted(Path(self.video_dir).glob("*.mp4"))
@@ -206,6 +218,7 @@ class EgoExoFineGrainedAdapter(DatasetAdapter):
     missing_gaze_includes_path = True
 
     def __init__(self):
+        super().__init__()
         self.base_dir = Path(PIPELINE_DIR) / "raw_gaze_dataset" / "egoexolearn" / "full"
         self.video_dir = self.base_dir
         self.gaze_dir = Path(self.base_dir) / "gazes_30fps_npy"
@@ -255,6 +268,7 @@ class EgoExoFineGrainedAdapter(DatasetAdapter):
 
 
 class EgoExoLabAdapter(EgoExoFineGrainedAdapter):
+    data_name = 'egoexo-lab'
     title = 'EgoExoLearn Lab'
     completion_message = 'EgoExo Lab Processing Complete!'
 
@@ -272,6 +286,7 @@ class EgoExoLabAdapter(EgoExoFineGrainedAdapter):
 
 
 class EgoExoKitchenAdapter(EgoExoFineGrainedAdapter):
+    data_name = 'kitchen'
     title = 'EgoExoLearn Kitchen'
     completion_message = 'EgoExo Kitchen Processing Complete!'
 
@@ -299,12 +314,14 @@ class EgoExoKitchenAdapter(EgoExoFineGrainedAdapter):
 
 
 class HoloAssistAdapter(DatasetAdapter):
+    data_name = 'holoassist'
     title = 'HoloAssist'
     check_gaze_exists = False
 
     def __init__(self):
-        self.base_dir = Path(PIPELINE_DIR) / "raw_gaze_dataset" / "holoassist" / "full"
-        self.output_dir = Path(PIPELINE_DIR) / "final_data" / "holoassist" / "metadata"
+        super().__init__()
+        self.base_dir = Path(PIPELINE_DIR) / "raw_gaze_dataset" / self.data_name / "full"
+        self.output_dir = Path(PIPELINE_DIR) / "final_data" / self.data_name / "metadata"
         self.annotation_file = Path(self.base_dir) / "data-annnotation-trainval-v1_1.json"
         self.annotation_data = None
         self.valid_sessions = []
@@ -389,13 +406,18 @@ class HoloAssistAdapter(DatasetAdapter):
         )
 
 
+DATASET_ADAPTER_CLASSES = (
+    EgteaAdapter,
+    Ego4DAdapter,
+    EgoExoAdapter,
+    EgoExoLabAdapter,
+    EgoExoKitchenAdapter,
+    HoloAssistAdapter,
+)
+
 DATASET_ADAPTER_REGISTRY = {
-    'egtea': EgteaAdapter,
-    'ego4d': Ego4DAdapter,
-    'egoexo': EgoExoAdapter,
-    'egoexo-lab': EgoExoLabAdapter,
-    'kitchen': EgoExoKitchenAdapter,
-    'holoassist': HoloAssistAdapter,
+    adapter_cls.data_name: adapter_cls
+    for adapter_cls in DATASET_ADAPTER_CLASSES
 }
 
 

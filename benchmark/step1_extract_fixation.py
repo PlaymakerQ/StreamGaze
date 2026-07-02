@@ -7,6 +7,7 @@ Uses functions from the preprocess module for better code organization
 import argparse
 from pathlib import Path
 
+from constants import Const
 from utils.config import get_dataset_choices, load_dataset_configs, str2bool
 
 #   python step1_extract_fixation.py --dataset egtea
@@ -78,6 +79,11 @@ def run_dataset(adapter, fps=30, skip_viz=False, viz_only=False):
 
     adapter.prepare()
     tasks = list(adapter.iter_tasks())
+    if Const.TEST:
+        total_tasks = len(tasks)
+        tasks = tasks[:Const.target_test_num]
+        print(f"[TEST] Processing {len(tasks)}/{total_tasks} videos")
+
     processed = 0
     skipped = 0
 
@@ -135,7 +141,7 @@ def main():
                         help='Dataset to process')
     parser.add_argument('--fps', type=float, default=None,
                         help='Override the FPS from configs/dataset.yaml')
-    parser.add_argument('--no-viz', type=str2bool, default=False,
+    parser.add_argument('--no-viz', type=str2bool, default=True,
                         help='Skip visualization generation (true/false)')
     parser.add_argument('--viz-only', action='store_true',
                         help='Only regenerate visualization (requires existing fixation data)')
