@@ -8,4 +8,4 @@ class Const:
 
     TEST = True
 
-    target_test_num = 10
+    target_test_num = 3

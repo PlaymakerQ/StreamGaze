@@ -34,26 +34,10 @@ import re
 # Get pipeline directory dynamically
 from constants import Const
 PIPELINE_DIR = Const.processed_data_root
+from step_utils.filtering_adapter import get_filtering_adapter_class
+from utils.config import get_dataset_choices
 
-# =============================================================================
-# Utility Functions
-# =============================================================================
-
-def load_csv_safely(file_path):
-    """Safely load CSV with error handling"""
-    try:
-        return pd.read_csv(
-            file_path,
-            sep=',',
-            quotechar='"',
-            skipinitialspace=True,
-            on_bad_lines='skip',
-            engine='python'
-        )
-    except Exception as e:
-        print(f"Error loading {file_path}: {e}")
-        return None
-
+DATASET_CHOICES = get_dataset_choices()
 
 def euclidean_distance(p1, p2):
     """Calculate Euclidean distance between two points"""
@@ -141,16 +125,17 @@ def check_visual_consistency_hist(video_path, start_time, end_time,
 
 
 def filter_scene_consistency_by_hist(merged_df, video_path, hist_threshold=0.9, 
-                             min_duration=1.5, black_thresh=10):
+                             min_duration=1.5, black_thresh=10, progress_desc=None):
     """
     Filter merged episodes based on histogram + black screen detection
     """
     filtered_indices = []
     stats = []
+    filter_messages = []
     
     print(f"Filtering {len(merged_df)} episodes with histogram threshold={hist_threshold}")
     
-    for idx, row in tqdm(merged_df.iterrows(), total=len(merged_df)):
+    for idx, row in tqdm(merged_df.iterrows(), total=len(merged_df), desc=progress_desc):
         duration = row['end_time_seconds'] - row['start_time_seconds']
         
         # Automatically pass episodes that are too short
@@ -177,7 +162,9 @@ def filter_scene_consistency_by_hist(merged_df, video_path, hist_threshold=0.9,
                 'mean_score': 0.0,
                 'reason': 'black_scene'
             })
-            print(f"  [BLACK] Episode {idx}: duration={duration:.2f}s -> black scene removed")
+            filter_messages.append(
+                f"  [BLACK] Episode {idx}: duration={duration:.2f}s -> black scene removed"
+            )
             continue
         
         # Histogram-based consistency check
@@ -208,11 +195,16 @@ def filter_scene_consistency_by_hist(merged_df, video_path, hist_threshold=0.9,
                 'mean_score': mean_score,
                 'reason': 'scene_change'
             })
-            print(f"  [ERROR] Episode {idx}: duration={duration:.2f}s, "
-                  f"min_score={min_score:.3f}, mean_score={mean_score:.3f}")
+            filter_messages.append(
+                f"  [ERROR] Episode {idx}: duration={duration:.2f}s, "
+                f"min_score={min_score:.3f}, mean_score={mean_score:.3f}"
+            )
     
     filtered_df = merged_df.loc[filtered_indices].reset_index(drop=True)
     stats_df = pd.DataFrame(stats)
+
+    if filter_messages:
+        print("\n".join(filter_messages))
     
     print(f"\n[OK] Kept: {len(filtered_df)}/{len(merged_df)} episodes")
     print(f"[ERROR] Filtered out: {len(merged_df) - len(filtered_df)} episodes")
@@ -464,50 +456,8 @@ def filter_consecutive_similar_episodes(merged_df, video_path, hist_thresh=0.9):
 # Main Processing Functions
 # =============================================================================
 
-def process_single_video(video_name, base_data_path, video_base_path, dataset='egtea'):
-    """Process a single video and return results (Step 1.5: uses fixation_dataset.csv)"""
-    print(f"\n{'='*60}")
-    print(f"Processing video: {video_name}")
-    print(f"{'='*60}")
-    
-    # Check if required files exist
-    # HoloAssist has different video path structure
-    if dataset == 'holoassist':
-        video_path = Path(video_base_path) / video_name / 'Export_py' / 'Video_pitchshift.mp4'
-    else:
-        video_path = Path(video_base_path) / f'{video_name}.mp4'
-    data_dir = Path(base_data_path) / video_name
-    
-    required_files = [
-        f'{video_name}_fixation_dataset.csv'  # Step 1 output (NO object info)
-    ]
-    
-    # Check if all required files exist
-    missing_files = []
-    for file in required_files:
-        if not (Path(data_dir) / file).exists():
-            missing_files.append(file)
-    
-    if missing_files:
-        print(f"Missing files for {video_name}: {missing_files}")
-        return None
-    
-    # Load datasets
-    fixation_df = load_csv_safely(data_dir / f'{video_name}_fixation_dataset.csv')
-    
-    if fixation_df is None:
-        print(f"Failed to load fixation dataset for {video_name}")
-        return None
-    
-    return {
-        'video_name': video_name,
-        'video_path': video_path,
-        'fixation_df': fixation_df,
-        'dataset': dataset
-    }
-
-
-def process_video_complete(video_data, output_base_path):
+def process_video_complete(video_data, filtering_adapter, force=False,
+                           video_index=None, total_videos=None):
     """Complete processing pipeline for a single video"""
     video_name = video_data['video_name']
     video_path = video_data['video_path']
@@ -517,11 +467,11 @@ def process_video_complete(video_data, output_base_path):
     print(f"\nProcessing {video_name}...")
     
     # Check if output files already exist
-    output_data_dir = Path(output_base_path) / video_name
+    output_data_dir = Path(filtering_adapter.output_base_path) / video_name
     merged_output_path = output_data_dir / f'{video_name}_fixation_filtered.csv'  # Step 1.5 output
     
     # Check if output file exists
-    if Path(merged_output_path).exists():
+    if Path(merged_output_path).exists() and not force:
         print(f"[SKIP] Output file already exists for {video_name}")
         return {
             'video_name': video_name,
@@ -536,14 +486,16 @@ def process_video_complete(video_data, output_base_path):
     print(f"Columns: {fixation_df.columns.tolist()}")
 
     # Step 2: Filter by scene consistency using histogram
-    # HoloAssist: use more relaxed threshold (0.5) for scene changes
-    hist_thresh = 0.5 if dataset == 'holoassist' else 0.9
-    
+    progress_desc = video_name
+    if video_index is not None and total_videos is not None:
+        progress_desc = f"{video_index}/{total_videos} {video_name}"
+
     filtered_df, filter_stats = filter_scene_consistency_by_hist(
         fixation_df,
         video_path,
-        hist_threshold=hist_thresh,
+        hist_threshold=filtering_adapter.hist_threshold,
         min_duration=1.5,
+        progress_desc=progress_desc,
     )
     
     print(f"After scene consistency filtering: {len(filtered_df)}/{len(fixation_df)} fixations remain")
@@ -582,88 +534,67 @@ def process_video_complete(video_data, output_base_path):
 
 
 # =============================================================================
-# Configuration and Constants
+# Batch Runner
 # =============================================================================
 
-def run_dataset_batch(
-        title,
-        base_data_path,
-        video_base_path,
-        output_base_path,
-        dataset,
-        reverse=False,
-        task_label='video',
-        task_filter=None
-):
+def run_dataset_batch(filtering_adapter, reverse=False, force=False):
     """Run the shared fixation filtering loop for a dataset."""
-    print(f"Starting {title}")
+    print(f"Starting {filtering_adapter.title}")
     print("=" * 60)
 
-    tasks = sorted([
-        task for task in [p.name for p in Path(base_data_path).iterdir()]
-        if (Path(base_data_path) / task).is_dir()
-    ])
-
-    if task_filter is not None:
-        before = len(tasks)
-        tasks = [task for task in tasks if task_filter(task)]
-        filtered = before - len(tasks)
-        if filtered > 0:
-            print(f"[SKIP] Filtered out {filtered} sessions without annotations")
+    tasks = filtering_adapter.list_tasks()
 
     if reverse:
         tasks = tasks[::-1]
         print("[REVERSE] Processing videos in REVERSE order")
+    if force:
+        print("[FORCE] Existing outputs will be overwritten")
 
-    print(f"Found {len(tasks)} {task_label} tasks to process")
+    print(f"Found {len(tasks)} {filtering_adapter.task_label} tasks to process")
     print(f"Starting batch processing of {len(tasks)} videos...")
 
     results = []
     successful = failed = skipped = 0
-    progress_bar = tqdm(tasks, desc="Processing videos", unit="video")
 
-    for video_name in progress_bar:
-        progress_bar.set_description(f"Processing {video_name}")
-        output_check = Path(output_base_path) / video_name / f'{video_name}_fixation_filtered.csv'
+    total_videos = len(tasks)
+    for video_idx, video_name in enumerate(tasks, start=1):
+        output_check = filtering_adapter.output_check_path(video_name)
 
-        if Path(output_check).exists():
+        if Path(output_check).exists() and not force:
             skipped += 1
-            progress_bar.write(f"[SKIP] SKIPPING: {video_name} (already processed)")
-            progress_bar.set_postfix({'Success': successful, 'Skipped': skipped, 'Failed': failed})
+            print(f"[SKIP] SKIPPING: {video_name} (already processed)")
             continue
 
         try:
-            video_data = process_single_video(video_name, base_data_path, video_base_path, dataset=dataset)
+            video_data = filtering_adapter.load_video_data(video_name)
             if video_data is None:
-                progress_bar.write(f"Skipping {video_name} due to missing data")
+                print(f"Skipping {video_name} due to missing data")
                 failed += 1
                 continue
 
-            result = process_video_complete(video_data, output_base_path)
+            result = process_video_complete(
+                video_data,
+                filtering_adapter,
+                force=force,
+                video_index=video_idx,
+                total_videos=total_videos,
+            )
             results.append(result)
 
             if result.get('num_fixations') == 'skipped' or result.get('num_episodes') == 'skipped':
                 skipped += 1
-                progress_bar.write(f"[SKIP] Skipped {video_name} (already processed)")
+                print(f"[SKIP] Skipped {video_name} (already processed)")
             else:
                 successful += 1
-                progress_bar.write(f"[OK] Successfully processed {video_name}")
+                print(f"[OK] Successfully processed {video_name}")
 
         except Exception as e:
-            progress_bar.write(f"[ERROR] Error processing {video_name}: {e}")
+            print(f"[ERROR] Error processing {video_name}: {e}")
             failed += 1
             continue
 
-        total_seen = successful + skipped + failed
-        progress_bar.set_postfix({
-            'Success': successful,
-            'Skipped': skipped,
-            'Failed': failed,
-            'Success Rate': f"{successful/total_seen*100:.1f}%" if total_seen > 0 else "0%",
-        })
-
     print(f"\n{'='*60}")
-    print(f"{title.upper()} COMPLETE")
+    print(f"{filtering_adapter.title.upper()} COMPLETE")
     print(f"{'='*60}")
     print(f"Total videos: {len(tasks)}")
     print(f"Successful: {successful}")
@@ -676,91 +607,10 @@ def run_dataset_batch(
     return results
 
 
-def process_egtea(reverse=False):
-    """Process EGTEA dataset."""
-    return run_dataset_batch(
-        title='EGTEA Fixation Filtering and Merging',
-        base_data_path=Path(PIPELINE_DIR) / 'final_data' / 'egtea' / 'metadata',
-        video_base_path=Path(PIPELINE_DIR) / 'raw_gaze_dataset' / 'egtea' / 'videos',
-        output_base_path=Path(PIPELINE_DIR) / 'final_data' / 'egtea' / 'metadata',
-        dataset='egtea',
-        reverse=reverse,
-    )
-
-
-def process_ego4d(reverse=False):
-    """Process Ego4D dataset."""
-    return run_dataset_batch(
-        title='Ego4D Fixation Filtering',
-        base_data_path=Path(PIPELINE_DIR) / 'final_data' / 'ego4d' / 'metadata',
-        video_base_path=Path(PIPELINE_DIR) / 'raw_gaze_dataset' / 'ego4d' / 'v2' / 'gaze_videos' / 'v2' / 'full_scale',
-        output_base_path=Path(PIPELINE_DIR) / 'final_data' / 'ego4d' / 'metadata',
-        dataset='ego4d',
-        reverse=reverse,
-    )
-
-
-def process_egoexo(reverse=False):
-    """Process EgoExoLearn dataset."""
-    return run_dataset_batch(
-        title='EgoExoLearn Fixation Filtering',
-        base_data_path=Path(PIPELINE_DIR) / 'final_data' / 'egoexo' / 'metadata',
-        video_base_path=Path(PIPELINE_DIR) / 'raw_gaze_dataset' / 'egoexolearn' / 'full',
-        output_base_path=Path(PIPELINE_DIR) / 'final_data' / 'egoexo' / 'metadata',
-        dataset='egoexo',
-        reverse=reverse,
-    )
-
-
-def process_egoexo_lab(reverse=False):
-    """Process EgoExoLearn Lab dataset."""
-    return run_dataset_batch(
-        title='EgoExo Lab Fixation Filtering',
-        base_data_path=Path(PIPELINE_DIR) / 'final_data' / 'egoexo' / 'metadata' / 'lab',
-        video_base_path=Path(PIPELINE_DIR) / 'raw_gaze_dataset' / 'egoexolearn' / 'full',
-        output_base_path=Path(PIPELINE_DIR) / 'final_data' / 'egoexo' / 'metadata' / 'lab',
-        dataset='egoexo',
-        reverse=reverse,
-        task_label='lab video',
-    )
-
-
-def process_egoexo_kitchen(reverse=False):
-    """Process EgoExoLearn Kitchen dataset."""
-    return run_dataset_batch(
-        title='EgoExo Kitchen Fixation Filtering',
-        base_data_path=Path(PIPELINE_DIR) / 'final_data' / 'egoexo' / 'metadata' / 'kitchen_160',
-        video_base_path=Path(PIPELINE_DIR) / 'raw_gaze_dataset' / 'egoexolearn' / 'full',
-        output_base_path=Path(PIPELINE_DIR) / 'final_data' / 'egoexo' / 'metadata' / 'kitchen_160',
-        dataset='egoexo',
-        reverse=reverse,
-        task_label='kitchen video',
-    )
-
-
-def process_holoassist(reverse=False):
-    """Process HoloAssist dataset."""
-    video_base_path = Path(PIPELINE_DIR) / 'raw_gaze_dataset' / 'holoassist' / 'full'
-    annotation_file = Path(video_base_path) / 'data-annnotation-trainval-v1_1.json'
-    annotated_video_names = set()
-
-    if Path(annotation_file).exists():
-        print("Loading annotation data to filter sessions...")
-        import json
-        with open(annotation_file, 'r') as f:
-            annotation_data = json.load(f)
-        annotated_video_names = {v.get('video_name') for v in annotation_data if 'video_name' in v}
-        print(f"Found {len(annotated_video_names)} videos with annotations")
-
-    return run_dataset_batch(
-        title='HoloAssist Fixation Filtering',
-        base_data_path=Path(PIPELINE_DIR) / 'final_data' / 'holoassist' / 'metadata',
-        video_base_path=video_base_path,
-        output_base_path=Path(PIPELINE_DIR) / 'final_data' / 'holoassist' / 'metadata',
-        dataset='holoassist',
-        reverse=reverse,
-        task_filter=lambda task: task in annotated_video_names,
-    )
+def process_dataset(dataset, reverse=False, force=False):
+    """Process one configured dataset for Step 1.5."""
+    adapter_cls = get_filtering_adapter_class(dataset)()
+    return run_dataset_batch(adapter_cls, reverse=reverse, force=force)
 
 
 def main():
@@ -768,31 +618,18 @@ def main():
     parser = argparse.ArgumentParser(description='Filter and merge fixations for different datasets')
     parser.add_argument('--dataset', type=str,
                         default="egtea",
-                        choices=['egtea', 'ego4d', 'egoexo', 'egoexo-lab', 'kitchen', 'holoassist'],
-                        help='Dataset to process: egtea, ego4d, egoexo, egoexo-lab, kitchen, or holoassist')
+                        choices=DATASET_CHOICES,
+                        help='Dataset to process')
     parser.add_argument('--reverse', action='store_true',
                         help='Process videos in reverse order (useful for parallel processing)')
+    parser.add_argument('--force', action='store_true',
+                        help='Reprocess videos even when filtered outputs already exist')
     
     args = parser.parse_args()
-    
-    if args.dataset == 'egtea':
-        results = process_egtea(reverse=args.reverse)
-    elif args.dataset == 'ego4d':
-        results = process_ego4d(reverse=args.reverse)
-    elif args.dataset == 'egoexo':
-        results = process_egoexo(reverse=args.reverse)
-    elif args.dataset == 'egoexo-lab':
-        results = process_egoexo_lab(reverse=args.reverse)
-    elif args.dataset == 'kitchen':
-        results = process_egoexo_kitchen(reverse=args.reverse)
-    elif args.dataset == 'holoassist':
-        results = process_holoassist(reverse=args.reverse)
-    else:
-        print(f"Unknown dataset: {args.dataset}")
-        print("Please choose 'egtea', 'ego4d', 'egoexo', 'egoexo-lab', 'kitchen', or 'holoassist'")
-        return None
-    
-    return results
+
+    args.force = True
+
+    return process_dataset(args.dataset, reverse=args.reverse, force=args.force)
 
 
 # =============================================================================

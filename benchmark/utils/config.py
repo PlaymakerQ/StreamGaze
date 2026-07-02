@@ -6,6 +6,7 @@ import argparse
 
 
 DEFAULT_DATASET_CONFIG_PATH = Path(__file__).resolve().parents[1] / "configs" / "dataset.yaml"
+RESERVED_DATASET_CONFIG_KEYS = {"defaults"}
 
 
 def str2bool(value):
@@ -47,6 +48,14 @@ class Config(dict):
     def _load_from_dict(self, data):
         for key, value in data.items():
             self[key] = Config(value) if isinstance(value, dict) else value
+
+    def merge_from(self, data):
+        """Merge nested config values without replacing whole child sections."""
+        for key, value in data.items():
+            if isinstance(value, (dict, Config)) and isinstance(self.get(key), Config):
+                self[key].merge_from(value)
+            else:
+                self[key] = Config(value) if isinstance(value, dict) else value
 
     def _load_yaml(self, text):
         lines = []
@@ -115,15 +124,38 @@ class Config(dict):
 def load_dataset_configs(dataset, config_path=DEFAULT_DATASET_CONFIG_PATH):
     """Load shared dataset configs in the same data-name-first style as gaze_vae."""
     all_datasets = Config(config_path)
-    if dataset not in all_datasets:
-        choices = ", ".join(all_datasets.keys())
+    dataset_choices = get_dataset_choices(config_path)
+    if dataset not in dataset_choices:
+        choices = ", ".join(dataset_choices)
         raise KeyError(f"Unknown dataset: {dataset}. Available datasets: {choices}")
 
     cfg = Config()
-    cfg.data = all_datasets[dataset]
+    cfg.data = Config()
+    if "defaults" in all_datasets:
+        cfg.data.merge_from(all_datasets.defaults)
+    cfg.data.merge_from(all_datasets[dataset])
     cfg.info = Config({"dataset": dataset})
     return cfg
 
 
 def get_dataset_choices(config_path=DEFAULT_DATASET_CONFIG_PATH):
-    return list(Config(config_path).keys())
+    return [
+        key for key in Config(config_path).keys()
+        if key not in RESERVED_DATASET_CONFIG_KEYS
+    ]
+
+
+def get_dataset_step_config(dataset, step_name, defaults=None, config_path=DEFAULT_DATASET_CONFIG_PATH):
+    """Load one dataset's per-step settings over code and YAML defaults."""
+    all_datasets = Config(config_path)
+    dataset_choices = get_dataset_choices(config_path)
+    if dataset not in dataset_choices:
+        choices = ", ".join(dataset_choices)
+        raise KeyError(f"Unknown dataset: {dataset}. Available datasets: {choices}")
+
+    merged = Config(defaults or {})
+    if "defaults" in all_datasets and step_name in all_datasets.defaults:
+        merged.merge_from(all_datasets.defaults[step_name])
+    if step_name in all_datasets[dataset]:
+        merged.merge_from(all_datasets[dataset][step_name])
+    return merged

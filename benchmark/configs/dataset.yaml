@@ -1,17 +1,75 @@
-egtea:
+defaults:
   default_fps: 30
+  step1:
+    create_output_dir: true
+    count_stats: false
+    check_video_exists: false
+    check_gaze_exists: true
+    missing_gaze_includes_path: false
+  step1_5:
+    processing_dataset: null
+    hist_threshold: 0.9
+  step2:
+    start_time_column: start_time_seconds
+    end_time_column: end_time_seconds
+    add_action_caption: false
+    save_images: false
+    dataset_type: null
+    caption_result_key: scene_caption
+    normalize_object_names: true
+    write_frequency_analysis: true
+    write_object_pool_header: true
+    check_existing_output: true
+    check_video_exists: false
+    debug_video_name: null
+
+egtea:
+  step1:
+    create_output_dir: false
 
 ego4d:
-  default_fps: 30
+  step2:
+    start_time_column: start_time
+    end_time_column: end_time
 
 egoexo:
-  default_fps: 30
+  step2:
+    add_action_caption: true
 
 egoexo-lab:
-  default_fps: 30
+  step1:
+    count_stats: true
+    check_video_exists: true
+    missing_gaze_includes_path: true
+  step1_5:
+    processing_dataset: egoexo
+  step2:
+    add_action_caption: true
+    caption_result_key: internvl_caption
+    normalize_object_names: false
+    write_frequency_analysis: false
+    write_object_pool_header: false
+    check_video_exists: true
 
 kitchen:
-  default_fps: 30
+  step1:
+    count_stats: true
+    check_video_exists: true
+    missing_gaze_includes_path: true
+  step1_5:
+    processing_dataset: egoexo
+  step2:
+    add_action_caption: true
+    save_images: true
+    dataset_type: egoexo_kitchen
+    check_existing_output: false
+    debug_video_name: bee95ccc-ac78-11ee-819f-80615f12b59e
 
 holoassist:
   default_fps: 24.46
+  step1:
+    check_gaze_exists: false
+  step1_5:
+    hist_threshold: 0.5
+  step2:
+    add_action_caption: true
