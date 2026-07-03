@@ -15,67 +15,113 @@ Usage:
 """
 
 import argparse
+import importlib
 import json
 from datetime import datetime
+from dataclasses import dataclass
 from pathlib import Path
 
-# Import all filtering functions
-from filtering import (
-    filter_future_action,
-    filter_future_remind_hard,
-    filter_future_remind_easy,
-    filter_present_attr,
-    filter_present_ident,
-    filter_past_next_after_group,
-    filter_past_scene_reconstruction,
-    filter_past_transition_pattern,
-)
+from constants import Const
 from filtering.utils import (
     DEFAULT_QWEN_MODEL,
     QWEN3_VL_MODELS,
     configure_qwen_model,
+    resolve_qwen_model_name,
+)
+from step_utils.qa_filtering_adapter import get_qa_filtering_adapter_class
+from utils.config import get_dataset_choices
+
+
+@dataclass(frozen=True)
+class FilterTask:
+    name: str
+    aliases: tuple
+    module_name: str
+    function_name: str
+    needs_qwen: bool
+
+
+FILTER_TASKS = (
+    FilterTask(
+        'future_action',
+        ('future_action', 'action_prediction'),
+        'future_action',
+        'filter_future_action',
+        True,
+    ),
+    FilterTask(
+        'future_remind_hard',
+        ('remind_hard',),
+        'future_remind_hard',
+        'filter_future_remind_hard',
+        False,
+    ),
+    FilterTask(
+        'future_remind_easy',
+        ('remind_easy', 'gaze_triggered'),
+        'future_remind_easy',
+        'filter_future_remind_easy',
+        True,
+    ),
+    FilterTask(
+        'present_attr',
+        ('present_attr', 'attribute_recognition'),
+        'present_attr',
+        'filter_present_attr',
+        True,
+    ),
+    FilterTask(
+        'present_ident',
+        ('present_ident', 'identification'),
+        'present_ident',
+        'filter_present_ident',
+        False,
+    ),
+    FilterTask(
+        'past_next_after_group',
+        ('next_after_group', 'gaze_sequence'),
+        'past_next_after_group',
+        'filter_past_next_after_group',
+        True,
+    ),
+    FilterTask(
+        'past_scene_reconstruction',
+        ('scene_reconstruction', 'scene_recall'),
+        'past_scene_reconstruction',
+        'filter_past_scene_reconstruction',
+        True,
+    ),
+    FilterTask(
+        'past_transition_pattern',
+        ('transition_pattern', 'object_transition'),
+        'past_transition_pattern',
+        'filter_past_transition_pattern',
+        True,
+    ),
 )
 
-# Task type to filter function mapping
-TASK_FILTERS = {
-    'future_action': filter_future_action,
-    'future_remind_hard': filter_future_remind_hard,
-    'future_remind_easy': filter_future_remind_easy,
-    'present_attr': filter_present_attr,
-    'present_ident': filter_present_ident,
-    'past_next_after_group': filter_past_next_after_group,
-    'past_scene_reconstruction': filter_past_scene_reconstruction,
-    'past_transition_pattern': filter_past_transition_pattern,
-}
+TASK_SPECS = {task.name: task for task in FILTER_TASKS}
+QWEN_REQUIRED_TASKS = {task.name for task in FILTER_TASKS if task.needs_qwen}
 
 
 def detect_task_type(filename):
     """Detect task type from filename"""
     filename_lower = filename.lower()
-    
-    # Future tasks
-    if 'future_action' in filename_lower or 'action_prediction' in filename_lower:
-        return 'future_action'
-    elif 'remind_hard' in filename_lower:
-        return 'future_remind_hard'
-    elif 'remind_easy' in filename_lower or 'gaze_triggered' in filename_lower:
-        return 'future_remind_easy'
-    
-    # Present tasks
-    elif 'present_attr' in filename_lower or 'attribute_recognition' in filename_lower:
-        return 'present_attr'
-    elif 'present_ident' in filename_lower or 'identification' in filename_lower:
-        return 'present_ident'
-    
-    # Past tasks
-    elif 'next_after_group' in filename_lower or 'gaze_sequence' in filename_lower:
-        return 'past_next_after_group'
-    elif 'scene_reconstruction' in filename_lower or 'scene_recall' in filename_lower:
-        return 'past_scene_reconstruction'
-    elif 'transition_pattern' in filename_lower or 'object_transition' in filename_lower:
-        return 'past_transition_pattern'
+
+    for task in FILTER_TASKS:
+        if any(alias in filename_lower for alias in task.aliases):
+            return task.name
     
     return None
+
+
+def get_filter_func(task_type):
+    task = TASK_SPECS.get(task_type)
+    if task is None:
+        return None
+
+    module = importlib.import_module(f'filtering.{task.module_name}')
+    return getattr(module, task.function_name)
 
 
 def load_json(json_path):
@@ -111,7 +157,7 @@ def run_filtering(input_file, output_file, log_file, task_type=None):
     print(f"  [INFO] Task type: {task_type}")
     
     # Get filter function
-    filter_func = TASK_FILTERS.get(task_type)
+    filter_func = get_filter_func(task_type)
     if filter_func is None:
         print(f"  [WARN]  No filter function for task type: {task_type}")
         return None
@@ -147,40 +193,39 @@ def run_filtering(input_file, output_file, log_file, task_type=None):
     return stats
 
 
-def main():
-    parser = argparse.ArgumentParser(description='Run QA filtering pipeline')
-    parser.add_argument('--input_dir', type=str, 
-                        help='Directory containing input QA JSON files')
-    parser.add_argument('--output_dir', type=str, 
-                        help='Directory to save filtered QA JSON files')
-    parser.add_argument('--log_dir', type=str, default=None,
-                        help='Directory to save log files (default: output_dir/logs)')
-    parser.add_argument('--file_pattern', type=str, default='*.json',
-                        help='File pattern to match (default: *.json)')
-    parser.add_argument('--qwen_model_name', '--qwen-model-name',
-                        default=DEFAULT_QWEN_MODEL,
-                        choices=list(QWEN3_VL_MODELS.keys()) + list(QWEN3_VL_MODELS.values()),
-                        help=f'Qwen3-VL model size or full model name to use (default: {DEFAULT_QWEN_MODEL})')
-    
-    args = parser.parse_args()
+def task_needs_qwen(task_type):
+    return task_type in QWEN_REQUIRED_TASKS
 
-    from constants import Const
-    PIPELINE_DIR = Const.processed_data_root
 
-    data_name = "egtea"
+def process_dataset(dataset, input_dir=None, output_dir=None, log_dir=None,
+                    file_pattern='*.json', qwen_model_name=None):
+    adapter_cls = get_qa_filtering_adapter_class(dataset)
+    adapter = adapter_cls(Const.processed_data_root)
+    selected_qwen_model = qwen_model_name or adapter.qwen_model_name or DEFAULT_QWEN_MODEL
+    return run_dataset(
+        adapter,
+        input_dir=input_dir,
+        output_dir=output_dir,
+        log_dir=log_dir,
+        file_pattern=file_pattern,
+        qwen_model_name=selected_qwen_model,
+    )
 
-    # Setup directories
-    input_dir = Path(PIPELINE_DIR) / "final_data" / data_name / "qa_raw"
-    output_dir = Path(PIPELINE_DIR) / "final_data" / data_name / "qa_filtered"
-    log_dir = Path(PIPELINE_DIR) / "final_data" / data_name / 'logs'
 
-    resolved_qwen_model_name = configure_qwen_model(args.qwen_model_name)
+def run_dataset(adapter, input_dir=None, output_dir=None, log_dir=None,
+                file_pattern='*.json', qwen_model_name=DEFAULT_QWEN_MODEL):
+    input_dir, output_dir, log_dir = adapter.resolve_paths(
+        input_dir=input_dir,
+        output_dir=output_dir,
+        log_dir=log_dir,
+    )
+    resolved_qwen_model_name = resolve_qwen_model_name(qwen_model_name)
     
     output_dir.mkdir(parents=True, exist_ok=True)
     log_dir.mkdir(parents=True, exist_ok=True)
     
     print(f"\n{'='*80}")
-    print(f"QA Filtering Pipeline")
+    print(adapter.title)
     print(f"{'='*80}")
     print(f"Input Directory:  {input_dir}")
     print(f"Output Directory: {output_dir}")
@@ -189,13 +234,22 @@ def main():
     print(f"{'='*80}\n")
     
     # Find all JSON files
-    json_files = sorted(input_dir.glob(args.file_pattern))
+    json_files = sorted(input_dir.glob(file_pattern))
     
     if not json_files:
         print(f"[ERROR] No JSON files found in {input_dir}")
         return
     
     print(f"Found {len(json_files)} JSON files\n")
+
+    detected_task_types = {
+        json_file: detect_task_type(json_file.name)
+        for json_file in json_files
+    }
+    if any(task_needs_qwen(task_type) for task_type in detected_task_types.values()):
+        resolved_qwen_model_name = configure_qwen_model(qwen_model_name)
+    else:
+        print("[INFO] Qwen3-VL model not loaded because detected filters do not need it")
     
     # Process each file
     all_stats = {}
@@ -208,7 +262,12 @@ def main():
         log_file = log_dir / f"{json_file.stem}.log"
         
         try:
-            stats = run_filtering(json_file, output_file, log_file)
+            stats = run_filtering(
+                json_file,
+                output_file,
+                log_file,
+                task_type=detected_task_types[json_file],
+            )
             if stats is not None:
                 all_stats[filename] = stats
                 success_count += 1
@@ -241,6 +300,42 @@ def main():
     }
     save_json(summary, summary_file)
     print(f"[INFO] Summary saved to: {summary_file}")
+    return summary
+
+
+def build_arg_parser():
+    parser = argparse.ArgumentParser(description='Run QA filtering pipeline')
+    parser.add_argument('--dataset', type=str,
+                        default='egtea',
+                        choices=get_dataset_choices(),
+                        help='Dataset to process')
+    parser.add_argument('--input_dir', type=str,
+                        help='Directory containing input QA JSON files')
+    parser.add_argument('--output_dir', type=str,
+                        help='Directory to save filtered QA JSON files')
+    parser.add_argument('--log_dir', type=str, default=None,
+                        help='Directory to save log files')
+    parser.add_argument('--file_pattern', type=str, default='*.json',
+                        help='File pattern to match (default: *.json)')
+    parser.add_argument('--qwen_model_name', '--qwen-model-name',
+                        default=None,
+                        choices=list(QWEN3_VL_MODELS.keys()) + list(QWEN3_VL_MODELS.values()),
+                        help='Qwen3-VL model size or full model name to use (default: dataset config)')
+    return parser
+
+
+def main():
+    parser = build_arg_parser()
+    args = parser.parse_args()
+
+    process_dataset(
+        args.dataset,
+        input_dir=args.input_dir,
+        output_dir=args.output_dir,
+        log_dir=args.log_dir,
+        file_pattern=args.file_pattern,
+        qwen_model_name=args.qwen_model_name,
+    )
 
 
 if __name__ == '__main__':
