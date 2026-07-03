@@ -3,7 +3,6 @@ Common utility functions for filtering
 """
 
 import re
-from transformers import AutoProcessor
 
 # Qwen3VL Model Configuration
 QWEN3_VL_MODELS = {
@@ -34,6 +33,8 @@ def get_qwen_model_class(model_name):
 
 def configure_qwen_model(model_name=DEFAULT_QWEN_MODEL):
     """Configure and load the Qwen3VL model used by filtering."""
+    from transformers import AutoProcessor
+
     resolved_model_name = resolve_qwen_model_name(model_name)
     cached_model_name = getattr(configure_qwen_model, "model_name", None)
     cached_model = getattr(configure_qwen_model, "model", None)

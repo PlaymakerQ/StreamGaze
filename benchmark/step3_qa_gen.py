@@ -59,6 +59,37 @@ from step_utils.qa_generation_adapter import get_qa_generation_adapter_class
 from utils.config import load_dataset_configs
 
 
+def make_json_safe(value):
+    """Convert common Python runtime objects to JSON-serializable values."""
+    if isinstance(value, Path):
+        return str(value)
+    if isinstance(value, datetime):
+        return value.isoformat()
+    if isinstance(value, dict):
+        return {str(key): make_json_safe(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [make_json_safe(item) for item in value]
+    if isinstance(value, set):
+        return [make_json_safe(item) for item in value]
+
+    if hasattr(value, 'item'):
+        try:
+            return make_json_safe(value.item())
+        except Exception:
+            pass
+    if hasattr(value, 'tolist') and not isinstance(value, (str, bytes)):
+        try:
+            return make_json_safe(value.tolist())
+        except Exception:
+            pass
+
+    return value
+
+
+def dump_json_safe(obj, path, indent=2):
+    nncore.dump(make_json_safe(obj), path, indent=indent)
+
+
 # Helper function for safe JSON parsing
 def safe_json_parse_from_csv(json_str):
     if pd.isna(json_str) or not json_str:
@@ -259,42 +290,11 @@ def create_scanpath_dictionaries(fixation_dataset, video_actions, dataset='egtea
     return scanpath_obj_dict
 
 
-def main():
+def main(args):
     ''' 
     Generate QA tasks for all videos
     '''
-    import argparse
-    
-    # Parse command line arguments
-    parser = argparse.ArgumentParser(description='Generate QA tasks for egocentric videos')
-    parser.add_argument('--dataset', type=str,
-                        default="egtea",
-                       choices=['egtea', 'ego4d', 'egoexo', 'holoassist'],
-                       help='Dataset to process')
-    parser.add_argument('--metadata-file', type=str, default=None,
-                       help='Path to unified metadata CSV file')
-    parser.add_argument('--video-base-dir', type=str, default=None,
-                       help='Base directory containing video files')
-    parser.add_argument('--save-path', type=str, default=None,
-                       help='Directory to save QA results')
-    parser.add_argument('--action-file', type=str, default=None,
-                       help='Path to action labels file (CSV or JSON)')
-    parser.add_argument('--use-human-verified', action='store_true',
-                       help='Use human-verified metadata from dataset/metadata/{dataset}.csv')
-    parser.add_argument('--start-pct', type=int, default=0,
-                       help='Start processing from this percentage (0-100)')
-    parser.add_argument('--tasks', type=str, nargs='+', 
-                       choices=['present', 'past', 'future', 'all'],
-                       default=['all'],
-                       help='Task types to generate: present, past, future, or all (default: all)')
-    default_qwen_model = Qwen3VLModel(DEFAULT_QWEN_MODEL)
-    parser.add_argument('--qwen_model_name', '--qwen-model-name',
-                       default=None,
-                       choices=list(default_qwen_model.model_choices.keys()) + list(default_qwen_model.model_choices.values()),
-                       help='Qwen3-VL model alias or full model name to use (default: dataset config qwen_model_name)')
-    args = parser.parse_args()
 
-    args.use_human_verified = True
     pipeline_dir = Const.processed_data_root
     dataset_cfg = load_dataset_configs(args.dataset)
     adapter_cls = get_qa_generation_adapter_class(args.dataset)
@@ -348,6 +348,7 @@ def main():
     print(f"  Save path: {save_path}")
     print(f"  Action file: {action_file}")
     print(f"  Qwen model: {resolved_qwen_model_name}")
+    print(f"  Force regeneration: {args.force}")
     print(f"  Task types: {', '.join(args.tasks)}")
     print(f"    - Generate Present: {generate_present}")
     print(f"    - Generate Past: {generate_past}")
@@ -380,6 +381,12 @@ def main():
         video_col = 'source_file'
     
     tasks = sorted(all_fixation_data[video_col].unique())
+
+    if Const.TEST == True:
+        target_task_num = min(Const.target_test_num, len(tasks))
+        tasks = tasks[:target_task_num]
+        print(f"[TEST MODE] Processing only the first {target_task_num} task(s).")
+
     fixation_groups = all_fixation_data.groupby(video_col, sort=False)
     
     # Apply start_pct slicing
@@ -409,7 +416,10 @@ def main():
     # Load checkpoint if exists
     checkpoint_file = f"{save_path}/{args.dataset}_checkpoint.json"
     processed_videos = set()
-    if Path(checkpoint_file).exists():
+    if args.force and Path(checkpoint_file).exists():
+        Path(checkpoint_file).unlink()
+        print(f"[INFO] Force mode enabled; removed checkpoint: {checkpoint_file}")
+    elif Path(checkpoint_file).exists():
         print(f"[INFO] Loading checkpoint from {checkpoint_file}")
         checkpoint = nncore.load(checkpoint_file)
         processed_videos = set(checkpoint.get('processed_videos', []))
@@ -451,6 +461,7 @@ def main():
             print(f"[ERROR] Video file not found: {video_path}")
             print(f"[SKIP]  Skipping video {video_name}...")
             continue
+        video_json_path = str(video_path)
 
         # Filter fixation data for this video from unified metadata
         fixation_dataset = fixation_groups.get_group(video_name).copy()
@@ -493,7 +504,9 @@ def main():
 
         # Create scanpath dictionary with 2D list structure
         scanpath_obj_dict = create_scanpath_dictionaries(
-            fixation_dataset, video_actions, dataset='egtea'
+            fixation_dataset,
+            video_actions,
+            dataset='egtea'
         )
         
         # Debug: Check scanpath_obj_dict structure
@@ -506,16 +519,19 @@ def main():
         
         # Present tasks (conditional)
         if generate_present:
-            present_ident_tasks_easy, present_ident_tasks_hard, present_attr_tasks = Present_object_identity_attribute(fixation_for_present_tasks, video_path)
+            present_ident_tasks_easy, present_ident_tasks_hard, present_attr_tasks = Present_object_identity_attribute(
+                fixation_for_present_tasks,
+                video_json_path
+            )
         else:
             present_ident_tasks_easy, present_ident_tasks_hard, present_attr_tasks = [], [], []
         
         # Past tasks (conditional)
         if generate_past:
-            past_next_after_group_tasks = generate_next_after_group_qa(scanpath_obj_dict, video_path)
-            past_never_gazed_tasks = generate_never_gazed_qa(scanpath_obj_dict, video_path)
-            past_transition_pattern_tasks = generate_transition_pattern_qa(scanpath_obj_dict, video_path, num_samples=5)
-            past_scene_reconstruction_tasks = generate_scene_reconstruction_qa(scanpath_obj_dict, video_path)
+            past_next_after_group_tasks = generate_next_after_group_qa(scanpath_obj_dict, video_json_path)
+            past_never_gazed_tasks = generate_never_gazed_qa(scanpath_obj_dict, video_json_path)
+            past_transition_pattern_tasks = generate_transition_pattern_qa(scanpath_obj_dict, video_json_path, num_samples=5)
+            past_scene_reconstruction_tasks = generate_scene_reconstruction_qa(scanpath_obj_dict, video_json_path)
         else:
             past_next_after_group_tasks = []
             past_never_gazed_tasks = []
@@ -526,12 +542,12 @@ def main():
         if generate_future:
             print(f"\n  [Future Task Generation]")
             # future_action_tasks = []
-            future_action_tasks = generate_future_action_qa(scanpath_obj_dict, video_path, video_categories=video_categories)
+            future_action_tasks = generate_future_action_qa(scanpath_obj_dict, video_json_path, video_categories=video_categories)
             print(f"    -> Generated {len(future_action_tasks)} action prediction tasks")
             
             future_remind_easy_tasks, future_remind_hard_tasks = generate_object_remind_qa(
                 scanpath_obj_dict=scanpath_obj_dict,
-                video_path=video_path,
+                video_path=video_json_path,
                 video_categories=video_categories
             )
             print(f"    -> Generated {len(future_remind_easy_tasks)} easy remind tasks")
@@ -585,24 +601,24 @@ def main():
                 'future_remind_hard': all_future_remind_hard_tasks,
                 'timestamp': datetime.now().isoformat()
             }
-            nncore.dump(checkpoint_data, checkpoint_file, indent=2)
+            dump_json_safe(checkpoint_data, checkpoint_file, indent=2)
             print(f"[OK] Checkpoint saved to {checkpoint_file}")
             
             # Save intermediate JSON files as well
             print("[INFO] Saving intermediate JSON files...")
             if generate_present:
-                nncore.dump(all_present_ident_tasks_easy, f"{save_path}/{args.dataset}_present_ident_tasks.json", indent=2)
-                nncore.dump(all_present_ident_tasks_hard, f"{save_path}/{args.dataset}_present_ident_tasks_hard.json", indent=2)
-                nncore.dump(all_present_attr_tasks, f"{save_path}/{args.dataset}_present_attr_tasks.json", indent=2)
+                dump_json_safe(all_present_ident_tasks_easy, f"{save_path}/{args.dataset}_present_ident_tasks.json", indent=2)
+                dump_json_safe(all_present_ident_tasks_hard, f"{save_path}/{args.dataset}_present_ident_tasks_hard.json", indent=2)
+                dump_json_safe(all_present_attr_tasks, f"{save_path}/{args.dataset}_present_attr_tasks.json", indent=2)
             if generate_past:
-                nncore.dump(all_past_next_after_group_tasks, f"{save_path}/{args.dataset}_past_next_after_group_tasks.json", indent=2)
-                nncore.dump(all_past_never_gazed_tasks, f"{save_path}/{args.dataset}_past_never_gazed_tasks.json", indent=2)
-                nncore.dump(all_past_transition_pattern_tasks, f"{save_path}/{args.dataset}_past_transition_pattern_tasks.json", indent=2)
-                nncore.dump(all_past_scene_reconstruction_tasks, f"{save_path}/{args.dataset}_past_scene_reconstruction_tasks.json", indent=2)
+                dump_json_safe(all_past_next_after_group_tasks, f"{save_path}/{args.dataset}_past_next_after_group_tasks.json", indent=2)
+                dump_json_safe(all_past_never_gazed_tasks, f"{save_path}/{args.dataset}_past_never_gazed_tasks.json", indent=2)
+                dump_json_safe(all_past_transition_pattern_tasks, f"{save_path}/{args.dataset}_past_transition_pattern_tasks.json", indent=2)
+                dump_json_safe(all_past_scene_reconstruction_tasks, f"{save_path}/{args.dataset}_past_scene_reconstruction_tasks.json", indent=2)
             if generate_future:
-                nncore.dump(all_future_action_tasks, f"{save_path}/{args.dataset}_future_action_tasks.json", indent=2)
-                nncore.dump(all_future_remind_easy_tasks, f"{save_path}/{args.dataset}_future_remind_easy_tasks.json", indent=2)
-                nncore.dump(all_future_remind_hard_tasks, f"{save_path}/{args.dataset}_future_remind_hard_tasks.json", indent=2)
+                dump_json_safe(all_future_action_tasks, f"{save_path}/{args.dataset}_future_action_tasks.json", indent=2)
+                dump_json_safe(all_future_remind_easy_tasks, f"{save_path}/{args.dataset}_future_remind_easy_tasks.json", indent=2)
+                dump_json_safe(all_future_remind_hard_tasks, f"{save_path}/{args.dataset}_future_remind_hard_tasks.json", indent=2)
             print(f"[OK] Intermediate JSON files saved")
             
             if generate_future:
@@ -632,28 +648,28 @@ def main():
     
     # Save Present tasks (conditional)
     if generate_present:
-        nncore.dump(all_present_ident_tasks_easy, f"{save_path}/{args.dataset}_present_ident_tasks.json", indent=2)
-        nncore.dump(all_present_ident_tasks_hard, f"{save_path}/{args.dataset}_present_ident_tasks_hard.json", indent=2)
-        nncore.dump(all_present_attr_tasks, f"{save_path}/{args.dataset}_present_attr_tasks.json", indent=2)
+        dump_json_safe(all_present_ident_tasks_easy, f"{save_path}/{args.dataset}_present_ident_tasks.json", indent=2)
+        dump_json_safe(all_present_ident_tasks_hard, f"{save_path}/{args.dataset}_present_ident_tasks_hard.json", indent=2)
+        dump_json_safe(all_present_attr_tasks, f"{save_path}/{args.dataset}_present_attr_tasks.json", indent=2)
     
     # Save Past tasks (conditional)
     if generate_past:
-        nncore.dump(all_past_next_after_group_tasks, f"{save_path}/{args.dataset}_past_next_after_group_tasks.json", indent=2)
-        nncore.dump(all_past_never_gazed_tasks, f"{save_path}/{args.dataset}_past_never_gazed_tasks.json", indent=2)
-        nncore.dump(all_past_transition_pattern_tasks, f"{save_path}/{args.dataset}_past_transition_pattern_tasks.json", indent=2)
-        nncore.dump(all_past_scene_reconstruction_tasks, f"{save_path}/{args.dataset}_past_scene_reconstruction_tasks.json", indent=2)
+        dump_json_safe(all_past_next_after_group_tasks, f"{save_path}/{args.dataset}_past_next_after_group_tasks.json", indent=2)
+        dump_json_safe(all_past_never_gazed_tasks, f"{save_path}/{args.dataset}_past_never_gazed_tasks.json", indent=2)
+        dump_json_safe(all_past_transition_pattern_tasks, f"{save_path}/{args.dataset}_past_transition_pattern_tasks.json", indent=2)
+        dump_json_safe(all_past_scene_reconstruction_tasks, f"{save_path}/{args.dataset}_past_scene_reconstruction_tasks.json", indent=2)
     
     # Save Future tasks (conditional)
     if generate_future:
         print("\n[INFO] Saving Future tasks:")
         print(f"  -> Action tasks: {len(all_future_action_tasks)} tasks -> {save_path}/{args.dataset}_future_action_tasks.json")
-        nncore.dump(all_future_action_tasks, f"{save_path}/{args.dataset}_future_action_tasks.json", indent=2)
+        dump_json_safe(all_future_action_tasks, f"{save_path}/{args.dataset}_future_action_tasks.json", indent=2)
         
         print(f"  -> Remind easy tasks: {len(all_future_remind_easy_tasks)} tasks -> {save_path}/{args.dataset}_future_remind_easy_tasks.json")
-        nncore.dump(all_future_remind_easy_tasks, f"{save_path}/{args.dataset}_future_remind_easy_tasks.json", indent=2)
+        dump_json_safe(all_future_remind_easy_tasks, f"{save_path}/{args.dataset}_future_remind_easy_tasks.json", indent=2)
         
         print(f"  -> Remind hard tasks: {len(all_future_remind_hard_tasks)} tasks -> {save_path}/{args.dataset}_future_remind_hard_tasks.json")
-        nncore.dump(all_future_remind_hard_tasks, f"{save_path}/{args.dataset}_future_remind_hard_tasks.json", indent=2)
+        dump_json_safe(all_future_remind_hard_tasks, f"{save_path}/{args.dataset}_future_remind_hard_tasks.json", indent=2)
     
     # Save summary
     summary = {
@@ -680,7 +696,7 @@ def main():
         summary["task_counts"]["future_remind_easy"] = len(all_future_remind_easy_tasks)
         summary["task_counts"]["future_remind_hard"] = len(all_future_remind_hard_tasks)
     
-    nncore.dump(summary, f"{save_path}/task_summary.json", indent=2)
+    dump_json_safe(summary, f"{save_path}/task_summary.json", indent=2)
     
     # Remove checkpoint file after successful completion
     if Path(checkpoint_file).exists():
@@ -709,4 +725,42 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    import argparse
+
+    # Parse command line arguments
+    parser = argparse.ArgumentParser(description='Generate QA tasks for egocentric videos')
+    parser.add_argument('--dataset', type=str,
+                        default="egtea",
+                        choices=['egtea', 'ego4d', 'egoexo', 'holoassist'],
+                        help='Dataset to process')
+    parser.add_argument('--metadata-file', type=str, default=None,
+                        help='Path to unified metadata CSV file')
+    parser.add_argument('--video-base-dir', type=str, default=None,
+                        help='Base directory containing video files')
+    parser.add_argument('--save-path', type=str, default=None,
+                        help='Directory to save QA results')
+    parser.add_argument('--action-file', type=str, default=None,
+                        help='Path to action labels file (CSV or JSON)')
+    parser.add_argument('--use-human-verified', action='store_true',
+                        help='Use human-verified metadata from dataset/metadata/{dataset}.csv')
+    parser.add_argument('--force', action='store_true',
+                        help='Ignore existing checkpoint and regenerate outputs')
+    parser.add_argument('--start-pct', type=int, default=0,
+                        help='Start processing from this percentage (0-100)')
+    parser.add_argument('--tasks', type=str, nargs='+',
+                        choices=['present', 'past', 'future', 'all'],
+                        default=['all'],
+                        help='Task types to generate: present, past, future, or all (default: all)')
+    default_qwen_model = Qwen3VLModel(DEFAULT_QWEN_MODEL)
+    parser.add_argument('--qwen_model_name', '--qwen-model-name',
+                        default=None,
+                        choices=list(default_qwen_model.model_choices.keys()) + list(
+                            default_qwen_model.model_choices.values()),
+                        help='Qwen3-VL model alias or full model name to use (default: dataset config qwen_model_name)')
+    args = parser.parse_args()
+
+    args.force = True
+
+    args.use_human_verified = True
+
+    main(args)
