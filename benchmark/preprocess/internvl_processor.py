@@ -286,6 +286,8 @@ def extract_objects_and_scene_from_video_clip_internvl_v2_sequential(
     temperature: float = 0.3,
     output_dir: str = None,
     dataset_type: str = None,
+    model_name: str = "OpenGVLab/InternVL3_5-38B",
+    gpu_id = None,
     **kwargs
 ) -> List[Dict]:
     """
@@ -304,7 +306,7 @@ def extract_objects_and_scene_from_video_clip_internvl_v2_sequential(
         List of analysis results in same order as input
     """
     # Use single processor instance (no threading)
-    processor = get_processor_v2()
+    processor = get_processor_v2(model_name=model_name, gpu_id=gpu_id)
     results = []
     
     print(f"🚀 Processing {len(requests_data)} requests sequentially (no threading)...")
@@ -434,6 +436,7 @@ class InternVLProcessor_v2:
         self.tokenizer = AutoTokenizer.from_pretrained(model_path, trust_remote_code=True, use_fast=False)
         
         # Store GPU ID for processor reuse
+        self.model_path = model_path
         self.gpu_id = gpu_id
         
         print(f"✅ InternVL model v2 loaded successfully!")
@@ -1066,7 +1069,11 @@ def get_processor_v2(
         model_name="OpenGVLab/InternVL3_5-38B", gpu_id=None):
     """Get or create global processor v2 instance"""
     global _processor_v2
-    if _processor_v2 is None:
+    if (
+        _processor_v2 is None
+        or getattr(_processor_v2, "model_path", None) != model_name
+        or getattr(_processor_v2, "gpu_id", None) != gpu_id
+    ):
         _processor_v2 = InternVLProcessor_v2(
             model_path=model_name,
             gpu_id=gpu_id

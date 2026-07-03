@@ -6,7 +6,7 @@ import argparse
 
 
 DEFAULT_DATASET_CONFIG_PATH = Path(__file__).resolve().parents[1] / "configs" / "dataset.yaml"
-RESERVED_DATASET_CONFIG_KEYS = {"defaults"}
+RESERVED_DATASET_CONFIG_KEYS = {"default"}
 
 
 def str2bool(value):
@@ -131,8 +131,8 @@ def load_dataset_configs(dataset, config_path=DEFAULT_DATASET_CONFIG_PATH):
 
     cfg = Config()
     cfg.data = Config()
-    if "defaults" in all_datasets:
-        cfg.data.merge_from(all_datasets.defaults)
+    if "default" in all_datasets:
+        cfg.data.merge_from(all_datasets.default)
     cfg.data.merge_from(all_datasets[dataset])
     cfg.info = Config({"dataset": dataset})
     return cfg
@@ -154,8 +154,8 @@ def get_dataset_step_config(dataset, step_name, defaults=None, config_path=DEFAU
         raise KeyError(f"Unknown dataset: {dataset}. Available datasets: {choices}")
 
     merged = Config(defaults or {})
-    if "defaults" in all_datasets and step_name in all_datasets.defaults:
-        merged.merge_from(all_datasets.defaults[step_name])
+    if "default" in all_datasets and step_name in all_datasets.default:
+        merged.merge_from(all_datasets.default[step_name])
     if step_name in all_datasets[dataset]:
         merged.merge_from(all_datasets[dataset][step_name])
     return merged

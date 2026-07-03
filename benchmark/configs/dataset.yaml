@@ -1,5 +1,6 @@
-defaults:
+default:
   default_fps: 30
+  internvl_model_name: 1B
   step1:
     create_output_dir: true
     count_stats: false

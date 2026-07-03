@@ -162,6 +162,26 @@ process_egoexo()
 
 unless there is a strong external API compatibility reason.
 
+## Runtime State
+
+- Do not use module-level global variables for runtime state, paths, selected dataset,
+  parsed CLI arguments, counters, model/cache handles, or intermediate results.
+- Resolve runtime roots such as `Const.processed_data_root` at the CLI boundary or
+  adapter initialization boundary, then pass them explicitly through function
+  parameters or instance attributes.
+- Keep `if __name__ == "__main__"` minimal:
+
+```python
+if __name__ == "__main__":
+    main()
+```
+
+- Final summaries, metadata merging, cleanup, and other post-processing should happen
+  inside `main()` or a function called by `main()`, not in module-level code after
+  `main()` returns.
+- Module-level imports, function/class definitions, and static display-label constants
+  are fine. Runtime values that change by invocation are not.
+
 ## Callback Guidance
 
 Avoid passing callbacks through the shared runner for dataset-specific behavior.
@@ -187,16 +207,16 @@ This makes debugger traces and code search much clearer than anonymous lambdas o
 - Use `get_dataset_step_config(dataset, step_name)` to load step-specific adapter
   settings from `dataset.yaml`. Pass code defaults only for transitional migrations;
   finished rebuilt steps should keep behavior defaults in YAML.
-- Put common values under top-level `defaults`, then put only dataset-specific
-  differences under each dataset. The config loader should merge `defaults` first and
+- Put common values under top-level `default`, then put only dataset-specific
+  differences under each dataset. The config loader should merge `default` first and
   then merge the selected dataset's values over it.
 - Keep YAML focused on real behavior:
-  - `default_fps` and other cross-step runtime defaults go under `defaults`.
+  - `default_fps`, `internvl_model_name`, and other cross-step runtime defaults go under `default`.
   - `step1` may contain existence checks and output-directory behavior.
   - `step1_5` may contain filtering behavior such as `processing_dataset` and `hist_threshold`.
   - `step2` may contain InternVL behavior such as time-column names, action-caption usage, caption keys, object-pool formatting, image saving, existing-output checks, and intentionally preserved debug filters.
 - Do not duplicate default values under every dataset. A dataset section should contain
-  only values that differ from `defaults`.
+  only values that differ from `default`.
 - Keep path-building and real dataset logic in adapter methods when it depends on directory layout or annotations.
 - Use shared helpers such as `str2bool` when boolean CLI flags need explicit values:
 
@@ -259,7 +279,7 @@ Structural changes are allowed by default:
 
 - moving adapters to another module;
 - replacing repeated `if/elif dataset == ...` branches with adapter methods;
-- replacing class-level adapter settings with `__init__` initialization from merged defaults, YAML behavior settings, and Python label constants;
+- replacing class-level adapter settings with `__init__` initialization from merged `default` config, YAML behavior settings, and Python label constants;
 - moving behavior constants such as thresholds, column names, and skip switches into step-specific YAML settings without changing their values;
 - replacing callback parameters with explicit adapter methods that do the same work.
 

@@ -1,4 +1,4 @@
-"""
+﻿"""
 Step 2.5: Sequence Filtering (Simplified)
 Merges fixations from Step 2 and filters consecutive similar episodes
 
@@ -36,15 +36,15 @@ import argparse
 import unicodedata
 import re
 
-# Get pipeline directory dynamically
 from constants import Const
-PIPELINE_DIR = Const.processed_data_root
+from step_utils.sequence_filtering_adapter import get_sequence_filtering_adapter_class
+from utils.config import get_dataset_choices
 
 # =============================================================================
 # Metadata Merging Functions
 # =============================================================================
 
-def merge_all_metadata(dataset, base_data_path):
+def merge_all_metadata(dataset, base_data_path, pipeline_dir):
     """
     Merge all video metadata files into a single total_metadata.csv
 
@@ -59,14 +59,14 @@ def merge_all_metadata(dataset, base_data_path):
     csv_files = sorted(Path(base_data_path).glob("*/*_fixation_merged_filtered_v2.csv"))
 
     if not csv_files:
-        print(f"⚠️  No metadata files found matching pattern: {pattern}")
+        print(f"[WARN] No metadata files found matching pattern: {pattern}")
         print(f"   Looking for alternative file pattern...")
         # Try alternative pattern
         pattern = Path(base_data_path) / "*" / "*_fixation_with_internvl_v2_scene.csv"
         csv_files = sorted(Path(base_data_path).glob("*/*_fixation_with_internvl_v2_scene.csv"))
 
     if not csv_files:
-        print(f"❌ No metadata files found to merge!")
+        print("[ERROR] No metadata files found to merge!")
         return
 
     print(f"Found {len(csv_files)} metadata files")
@@ -84,10 +84,10 @@ def merge_all_metadata(dataset, base_data_path):
                 df['source_file'] = csv_file
                 all_dfs.append(df)
         except Exception as e:
-            print(f"⚠️  Error reading {csv_file}: {e}")
+            print(f"[WARN] Error reading {csv_file}: {e}")
 
     if not all_dfs:
-        print(f"❌ No valid dataframes to merge!")
+        print("[ERROR] No valid dataframes to merge!")
         return
 
     # Concatenate all dataframes
@@ -95,36 +95,16 @@ def merge_all_metadata(dataset, base_data_path):
     merged_df = pd.concat(all_dfs, ignore_index=True)
 
     # Save to final_data/{dataset}/total_metadata.csv
-    output_dir = Path(PIPELINE_DIR) / 'final_data' / dataset
+    output_dir = Path(pipeline_dir) / 'final_data' / dataset
     Path(output_dir).mkdir(parents=True, exist_ok=True)
     output_file = Path(output_dir) / 'total_metadata.csv'
 
     merged_df.to_csv(output_file, index=False)
 
-    print(f"✅ Merged metadata saved: {output_file}")
+    print(f"[OK] Merged metadata saved: {output_file}")
     print(f"   Total rows: {len(merged_df):,}")
     print(f"   Total videos: {merged_df['video_name'].nunique() if 'video_name' in merged_df.columns else 'N/A'}")
     print(f"   Columns: {list(merged_df.columns)}")
-
-# =============================================================================
-# Utility Functions
-# =============================================================================
-
-def load_csv_safely(file_path):
-    """Safely load CSV with error handling"""
-    try:
-        return pd.read_csv(
-            file_path,
-            sep=',',
-            quotechar='"',
-            skipinitialspace=True,
-            on_bad_lines='skip',
-            engine='python'
-        )
-    except Exception as e:
-        print(f"Error loading {file_path}: {e}")
-        return None
-
 
 def euclidean_distance(p1, p2):
     """Calculate Euclidean distance between two points"""
@@ -248,7 +228,7 @@ def filter_scene_consistency_by_hist(merged_df, video_path, hist_threshold=0.9,
                 'mean_score': 0.0,
                 'reason': 'black_scene'
             })
-            print(f"  ⚫ Episode {idx}: duration={duration:.2f}s -> black scene removed")
+            print(f"  [WARN] Episode {idx}: duration={duration:.2f}s -> black scene removed")
             continue
 
         # Histogram-based consistency check
@@ -279,14 +259,14 @@ def filter_scene_consistency_by_hist(merged_df, video_path, hist_threshold=0.9,
                 'mean_score': mean_score,
                 'reason': 'scene_change'
             })
-            print(f"  ❌ Episode {idx}: duration={duration:.2f}s, "
+            print(f"  [DROP] Episode {idx}: duration={duration:.2f}s, "
                   f"min_score={min_score:.3f}, mean_score={mean_score:.3f}")
 
     filtered_df = merged_df.loc[filtered_indices].reset_index(drop=True)
     stats_df = pd.DataFrame(stats)
 
-    print(f"\n✅ Kept: {len(filtered_df)}/{len(merged_df)} episodes")
-    print(f"❌ Filtered out: {len(merged_df) - len(filtered_df)} episodes")
+    print(f"\n[OK] Kept: {len(filtered_df)}/{len(merged_df)} episodes")
+    print(f"[DROP] Filtered out: {len(merged_df) - len(filtered_df)} episodes")
 
     return filtered_df, stats_df
 
@@ -460,29 +440,18 @@ def merge_spatial_temporal_threshold(df, spatial_thresh=50, time_thresh=2.0):
 # Video Processing and GIF Generation
 # =============================================================================
 
-def extract_fixation_clips_to_gif(merged_df, video_name, video_path, output_dir, dataset='egtea', is_lab=False, gif_fps=8, scale=0.6, max_duration=15):
+def extract_fixation_clips_to_gif(merged_df, video_name, video_path, output_dir,
+                                  gaze_viz_path=None, gif_fps=8, scale=0.6,
+                                  max_duration=15):
     """
     Extract fixation clips from video and save directly as GIFs
     """
     # Create output directory
     Path(output_dir).mkdir(parents=True, exist_ok=True)
 
-    # Use the gaze visualization video if available, otherwise use original video
-    if dataset == 'egtea':
-        gaze_viz_path = f'{Path(PIPELINE_DIR) / "final_data"}/egtea/metadata/{video_name}/{video_name}_gaze_visualization.mp4'
-    elif dataset == 'ego4d':
-        gaze_viz_path = f'{Path(PIPELINE_DIR) / "final_data"}/ego4d/metadata/{video_name}/{video_name}_gaze_visualization.mp4'
-    elif dataset == 'egoexo':
-        if is_lab:
-            gaze_viz_path = f'{Path(PIPELINE_DIR) / "final_data"}/egoexo/metadata/lab/{video_name}/{video_name}_gaze_visualization.mp4'
-        else:
-            gaze_viz_path = f'{Path(PIPELINE_DIR) / "final_data"}/egoexo/metadata/{video_name}/{video_name}_gaze_visualization.mp4'
-    elif dataset == 'kitchen':
-        gaze_viz_path = f'{Path(PIPELINE_DIR) / "final_data"}/egoexo/metadata/kitchen_160/{video_name}/{video_name}_gaze_visualization.mp4'
-    elif dataset == 'holoassist':
-        gaze_viz_path = f'{Path(PIPELINE_DIR) / "final_data"}/holoassist/metadata/{video_name}/{video_name}_gaze_visualization.mp4'
-    else:
-        gaze_viz_path = None
+    # Use the gaze visualization video if available, otherwise use original video.
+    if gaze_viz_path is not None:
+        gaze_viz_path = Path(gaze_viz_path)
 
     if gaze_viz_path and Path(gaze_viz_path).exists():
         video_file = gaze_viz_path
@@ -491,7 +460,7 @@ def extract_fixation_clips_to_gif(merged_df, video_name, video_path, output_dir,
         video_file = video_path
         print(f"Gaze visualization not found, using original video: {video_path}")
     else:
-        print(f"⚠️  Error: Neither gaze visualization nor original video found for {video_name}")
+        print(f"[WARN] Error: Neither gaze visualization nor original video found for {video_name}")
         print(f"  - Gaze viz path: {gaze_viz_path}")
         print(f"  - Original path: {video_path}")
         print(f"Skipping GIF generation for {video_name}")
@@ -607,11 +576,11 @@ def extract_fixation_clips_to_gif(merged_df, video_name, video_path, output_dir,
         if frames:
             try:
                 imageio.mimsave(output_path, frames, fps=gif_fps, loop=0)
-                fixation_progress.write(f"✓ GIF saved: {output_filename} ({len(frames)} frames)")
+                fixation_progress.write(f"[OK] GIF saved: {output_filename} ({len(frames)} frames)")
             except Exception as e:
-                fixation_progress.write(f"✗ Error saving GIF {output_filename}: {e}")
+                fixation_progress.write(f"[ERROR] Error saving GIF {output_filename}: {e}")
         else:
-            fixation_progress.write(f"✗ No frames extracted for {obj_name}")
+            fixation_progress.write(f"[WARN] No frames extracted for {obj_name}")
 
     cap.release()
     fixation_progress.write(f"\nAll episode GIFs saved to: {output_dir}")
@@ -670,7 +639,7 @@ def filter_consecutive_similar_episodes(merged_df, video_path, hist_thresh=0.9):
                 rep_obj_id = rep_obj.get('object_identity', 'N/A') if isinstance(rep_obj, dict) else 'N/A'
                 next_obj = next_ep.get('representative_object', {})
                 next_obj_id = next_obj.get('object_identity', 'N/A') if isinstance(next_obj, dict) else 'N/A'
-                print(f"  📍 Episode {i} ({rep_obj_id}) "
+                print(f"  [MERGE] Episode {i} ({rep_obj_id}) "
                       f"~~ Episode {j} ({next_obj_id}) "
                       f"-> similar, will keep only first")
                 j += 1
@@ -685,7 +654,7 @@ def filter_consecutive_similar_episodes(merged_df, video_path, hist_thresh=0.9):
         # keep_indices.append(longest_idx)
 
         if len(current_group) > 1:
-            print(f"  ✅ Kept episode {i}, removed {len(current_group)-1} similar episode(s)\n")
+            print(f"  [OK] Kept episode {i}, removed {len(current_group)-1} similar episode(s)\n")
 
         skip_until_idx = j - 1
         i = j
@@ -693,8 +662,8 @@ def filter_consecutive_similar_episodes(merged_df, video_path, hist_thresh=0.9):
     filtered_df = df.iloc[keep_indices].reset_index(drop=True)
 
     print(f"\n{'='*60}")
-    print(f"✅ Final: {len(filtered_df)}/{len(df)} episodes kept")
-    print(f"❌ Removed: {len(df) - len(filtered_df)} consecutive similar episodes")
+    print(f"[OK] Final: {len(filtered_df)}/{len(df)} episodes kept")
+    print(f"[DROP] Removed: {len(df) - len(filtered_df)} consecutive similar episodes")
     print(f"{'='*60}")
 
     return filtered_df
@@ -704,55 +673,11 @@ def filter_consecutive_similar_episodes(merged_df, video_path, hist_thresh=0.9):
 # Main Processing Functions
 # =============================================================================
 
-def process_single_video(video_name, base_data_path, video_base_path, dataset='egtea'):
-    """Process a single video and return results"""
-    print(f"\n{'='*60}")
-    print(f"Processing video: {video_name}")
-    print(f"{'='*60}")
-
-    # Check if required files exist
-    # HoloAssist and EgoExoLearn have different video path structures
-    if dataset == 'holoassist':
-        video_path = Path(video_base_path) / video_name / 'Export_py' / 'Video_pitchshift.mp4'
-    elif dataset == 'egoexo':
-        video_path = Path(video_base_path) / f'{video_name}.mp4'
-    else:
-        video_path = Path(video_base_path) / f'{video_name}.mp4'
-    data_dir = Path(base_data_path) / video_name
-
-    required_files = [
-        f'{video_name}_fixation_with_internvl_v2_scene.csv'  # Only need this file
-    ]
-
-    # Check if all required files exist
-    missing_files = []
-    for file in required_files:
-        if not (Path(data_dir) / file).exists():
-            missing_files.append(file)
-
-    if missing_files:
-        print(f"Missing files for {video_name}: {missing_files}")
-        return None
-
-    # Load datasets
-    internvl = load_csv_safely(data_dir / f'{video_name}_fixation_with_internvl_v2_scene.csv')
-
-    if internvl is None:
-        print(f"Failed to load internvl dataset for {video_name}")
-        return None
-
-    return {
-        'video_name': video_name,
-        'video_path': video_path,
-        'internvl': internvl,
-        'dataset': dataset
-    }
-
-
-def process_video_complete(video_data, output_base_path, no_viz=False, is_lab=False):
+def process_video_complete(video_data, output_base_path, no_viz=False, force=False):
     """Complete processing pipeline for a single video"""
     video_name = video_data['video_name']
     video_path = video_data['video_path']
+    gaze_viz_path = video_data.get('gaze_viz_path')
     internvl_df = video_data['internvl']
     dataset = video_data.get('dataset', 'egtea')
 
@@ -769,9 +694,9 @@ def process_video_complete(video_data, output_base_path, no_viz=False, is_lab=Fa
     gif_files_exist = gif_dir_exists and len([f for f in [p.name for p in Path(gif_output_dir).iterdir()] if f.endswith('.gif')]) > 0
 
     # Skip if both CSV and GIF files already exist
-    if csv_exists and gif_files_exist and not no_viz:
+    if csv_exists and gif_files_exist and not no_viz and not force:
         gif_count = len([f for f in [p.name for p in Path(gif_output_dir).iterdir()] if f.endswith('.gif')])
-        print(f"✓ Output files already exist:")
+        print("[OK] Output files already exist:")
         print(f"  - CSV: {merged_output_path}")
         print(f"  - GIFs: {gif_output_dir} ({gif_count} files)")
         print(f"Skipping processing for {video_name}")
@@ -782,9 +707,9 @@ def process_video_complete(video_data, output_base_path, no_viz=False, is_lab=Fa
             'data_dir': output_data_dir
         }
     elif csv_exists and not gif_files_exist:
-        print(f"⚠ CSV exists but GIFs missing, will generate GIFs for {video_name}")
+        print(f"[WARN] CSV exists but GIFs missing, will generate GIFs for {video_name}")
     elif not csv_exists and gif_files_exist:
-        print(f"⚠ GIFs exist but CSV missing, will regenerate CSV for {video_name}")
+        print(f"[WARN] GIFs exist but CSV missing, will regenerate CSV for {video_name}")
     else:
         print(f"Processing {video_name} (no existing files found)")
 
@@ -811,7 +736,7 @@ def process_video_complete(video_data, output_base_path, no_viz=False, is_lab=Fa
     # Step 5: Generate GIFs with enhanced visualization
     if not no_viz:
         # Check if we need to generate GIFs (not already existing)
-        if not gif_files_exist:
+        if not gif_files_exist or force:
             print(f"Extracting episode clips to: {gif_output_dir}")
 
             extract_fixation_clips_to_gif(
@@ -819,14 +744,13 @@ def process_video_complete(video_data, output_base_path, no_viz=False, is_lab=Fa
                 video_name=video_name,
                 video_path=video_path,
                 output_dir=gif_output_dir,
-                dataset=dataset,     # Dataset type (egtea or ego4d)
-                is_lab=is_lab,       # Whether this is egoexo-lab dataset
+                gaze_viz_path=gaze_viz_path,
                 gif_fps=8,           # GIF FPS
                 scale=0.6,           # 60% of original size
                 max_duration=15      # Max 15 seconds per GIF
             )
         else:
-            print(f"✓ GIFs already exist, skipping generation for {video_name}")
+            print(f"[OK] GIFs already exist, skipping generation for {video_name}")
     else:
         print(f"Skipping GIF generation (--no-viz)")
 
@@ -846,29 +770,26 @@ def process_video_complete(video_data, output_base_path, no_viz=False, is_lab=Fa
 
 
 # =============================================================================
-# Configuration and Constants
+# Dataset Runner
 # =============================================================================
 
-def process_egtea(reverse=False, no_viz=False):
-    """Process EGTEA dataset"""
-    print("🚀 Starting EGTEA Sequence Filtering")
+def process_dataset(dataset, pipeline_dir, reverse=False, no_viz=False, force=False):
+    """Process one configured dataset through the shared Step 2.5 runner."""
+    adapter_cls = get_sequence_filtering_adapter_class(dataset)
+    return run_dataset(adapter_cls(pipeline_dir), reverse=reverse, no_viz=no_viz, force=force)
+
+
+def run_dataset(adapter, reverse=False, no_viz=False, force=False):
+    """Run sequence filtering for all tasks provided by a dataset adapter."""
+    print(f"Starting {adapter.title}")
     print("=" * 60)
 
-    # Base paths for EGTEA
-    BASE_DATA_PATH = Path(PIPELINE_DIR) / 'final_data' / 'egtea' / 'metadata'
-    VIDEO_BASE_PATH = Path(PIPELINE_DIR) / 'raw_gaze_dataset' / 'egtea' / 'videos'
-    OUTPUT_BASE_PATH = Path(PIPELINE_DIR) / 'final_data' / 'egtea' / 'metadata'
-
-    # Get all video tasks
-    tasks = sorted([task for task in [p.name for p in Path(BASE_DATA_PATH).iterdir()]
-             if (Path(BASE_DATA_PATH) / task).is_dir()])
-
-    # Reverse order if requested
+    tasks = adapter.list_tasks()
     if reverse:
         tasks = tasks[::-1]
-        print("⏪ Processing videos in REVERSE order")
+        print("Processing videos in REVERSE order")
 
-    print(f"Found {len(tasks)} video tasks to process")
+    print(f"Found {len(tasks)} {adapter.task_label} tasks to process")
     print(f"Starting batch processing of {len(tasks)} videos...")
 
     results = []
@@ -876,59 +797,56 @@ def process_egtea(reverse=False, no_viz=False):
     failed = 0
     skipped = 0
 
-    # Use tqdm for progress tracking
     progress_bar = tqdm(tasks, desc="Processing videos", unit="video")
-
     for video_name in progress_bar:
         progress_bar.set_description(f"Processing {video_name}")
 
-        # Check if already processed
-        output_check = Path(OUTPUT_BASE_PATH) / video_name / f'{video_name}_fixation_merged_filtered_v2.csv'
-        if Path(output_check).exists():
+        if adapter.output_check_path(video_name).exists() and not force:
             skipped += 1
-            progress_bar.write(f"⏭️  SKIPPING: {video_name} (already processed)")
+            progress_bar.write(f"SKIPPING: {video_name} (already processed)")
             progress_bar.set_postfix({
                 'Success': successful,
                 'Skipped': skipped,
-                'Failed': failed
+                'Failed': failed,
             })
             continue
 
         try:
-            # Load video data
-            video_data = process_single_video(video_name, BASE_DATA_PATH, VIDEO_BASE_PATH, dataset='egtea')
+            video_data = adapter.load_video_data(video_name)
             if video_data is None:
                 progress_bar.write(f"Skipping {video_name} due to missing data")
                 failed += 1
                 continue
 
-            # Process video completely
-            result = process_video_complete(video_data, OUTPUT_BASE_PATH, no_viz=no_viz)
+            result = process_video_complete(
+                video_data,
+                adapter.output_base_path,
+                no_viz=no_viz,
+                force=force,
+            )
             results.append(result)
 
             if result['num_episodes'] == 'skipped':
                 skipped += 1
-                progress_bar.write(f"⏭ Skipped {video_name} (already processed)")
+                progress_bar.write(f"Skipped {video_name} (already processed)")
             else:
                 successful += 1
-                progress_bar.write(f"✓ Successfully processed {video_name}")
+                progress_bar.write(f"Successfully processed {video_name}")
 
         except Exception as e:
-            progress_bar.write(f"✗ Error processing {video_name}: {e}")
+            progress_bar.write(f"Error processing {video_name}: {e}")
             failed += 1
             continue
 
-        # Update progress bar with current stats
         progress_bar.set_postfix({
             'Success': successful,
             'Skipped': skipped,
             'Failed': failed,
-            'Success Rate': f"{successful/(successful+skipped+failed)*100:.1f}%" if (successful+skipped+failed) > 0 else "0%"
+            'Success Rate': f"{successful/(successful+skipped+failed)*100:.1f}%" if (successful+skipped+failed) > 0 else "0%",
         })
 
-    # Summary
     print(f"\n{'='*60}")
-    print(f"EGTEA BATCH PROCESSING COMPLETE")
+    print(adapter.completion_message)
     print(f"{'='*60}")
     print(f"Total videos: {len(tasks)}")
     print(f"Successful: {successful}")
@@ -938,515 +856,68 @@ def process_egtea(reverse=False, no_viz=False):
         print(f"Success rate: {successful/len(tasks)*100:.1f}%")
         print(f"Skip rate: {skipped/len(tasks)*100:.1f}%")
 
-    return results
-
-
-def process_egoexo(reverse=False, no_viz=False):
-    """Process EgoExoLearn dataset"""
-    print("🚀 Starting EgoExoLearn Sequence Filtering")
-    print("=" * 60)
-
-    # Base paths for EgoExoLearn
-    BASE_DATA_PATH = Path(PIPELINE_DIR) / 'final_data' / 'egoexo' / 'metadata'
-    VIDEO_BASE_PATH = Path(PIPELINE_DIR) / 'raw_gaze_dataset' / 'egoexolearn' / 'full'
-    OUTPUT_BASE_PATH = Path(PIPELINE_DIR) / 'final_data' / 'egoexo' / 'metadata'
-
-    # Get all video tasks
-    tasks = sorted([task for task in [p.name for p in Path(BASE_DATA_PATH).iterdir()]
-             if (Path(BASE_DATA_PATH) / task).is_dir()])
-
-    # Reverse order if requested
-    if reverse:
-        tasks = tasks[::-1]
-        print("⏪ Processing videos in REVERSE order")
-
-    print(f"Found {len(tasks)} video tasks to process")
-    print(f"Starting batch processing of {len(tasks)} videos...")
-
-    results = []
-    successful = 0
-    failed = 0
-    skipped = 0
-
-    # Use tqdm for progress tracking
-    progress_bar = tqdm(tasks, desc="Processing videos", unit="video")
-
-    for video_name in progress_bar:
-        progress_bar.set_description(f"Processing {video_name}")
-
-        # Check if already processed
-        output_check = Path(OUTPUT_BASE_PATH) / video_name / f'{video_name}_fixation_merged_filtered_v2.csv'
-        if Path(output_check).exists():
-            skipped += 1
-            progress_bar.write(f"⏭️  SKIPPING: {video_name} (already processed)")
-            progress_bar.set_postfix({
-                'Success': successful,
-                'Skipped': skipped,
-                'Failed': failed
-            })
-            continue
-
-        try:
-            # Load video data
-            video_data = process_single_video(video_name, BASE_DATA_PATH, VIDEO_BASE_PATH, dataset='egoexo')
-            if video_data is None:
-                progress_bar.write(f"Skipping {video_name} due to missing data")
-                failed += 1
-                continue
-
-            # Process video completely
-            result = process_video_complete(video_data, OUTPUT_BASE_PATH, no_viz=no_viz)
-            results.append(result)
-
-            if result['num_episodes'] == 'skipped':
-                skipped += 1
-                progress_bar.write(f"⏭ Skipped {video_name} (already processed)")
-            else:
-                successful += 1
-                progress_bar.write(f"✓ Successfully processed {video_name}")
-
-        except Exception as e:
-            progress_bar.write(f"✗ Error processing {video_name}: {e}")
-            failed += 1
-            continue
-
-        # Update progress bar with current stats
-        progress_bar.set_postfix({
-            'Success': successful,
-            'Skipped': skipped,
-            'Failed': failed,
-            'Success Rate': f"{successful/(successful+skipped+failed)*100:.1f}%" if (successful+skipped+failed) > 0 else "0%"
-        })
-
-    # Summary
-    print(f"\n{'='*60}")
-    print(f"EGOEXOLEARN BATCH PROCESSING COMPLETE")
-    print(f"{'='*60}")
-    print(f"Total videos: {len(tasks)}")
-    print(f"Successful: {successful}")
-    print(f"Skipped: {skipped}")
-    print(f"Failed: {failed}")
-    if len(tasks) > 0:
-        print(f"Success rate: {successful/len(tasks)*100:.1f}%")
-        print(f"Skip rate: {skipped/len(tasks)*100:.1f}%")
-
-    return results
-
-
-def process_egoexo_lab(reverse=False, no_viz=False):
-    """Process EgoExoLearn Lab dataset"""
-    print("🚀 Starting EgoExoLearn Lab Sequence Filtering")
-    print("=" * 60)
-
-    # Base paths for EgoExoLearn Lab
-    BASE_DATA_PATH = Path(PIPELINE_DIR) / 'final_data' / 'egoexo' / 'metadata' / 'lab'
-    VIDEO_BASE_PATH = Path(PIPELINE_DIR) / 'raw_gaze_dataset' / 'egoexolearn' / 'full'
-    OUTPUT_BASE_PATH = Path(PIPELINE_DIR) / 'final_data' / 'egoexo' / 'metadata' / 'lab'
-
-    # Get all video tasks
-    tasks = sorted([task for task in [p.name for p in Path(BASE_DATA_PATH).iterdir()]
-             if (Path(BASE_DATA_PATH) / task).is_dir()])
-
-    # Reverse order if requested
-    if reverse:
-        tasks = tasks[::-1]
-        print("⏪ Processing videos in REVERSE order")
-
-    print(f"Found {len(tasks)} lab video tasks to process")
-    print(f"Starting batch processing of {len(tasks)} videos...")
-
-    results = []
-    successful = 0
-    failed = 0
-    skipped = 0
-
-    # Use tqdm for progress tracking
-    progress_bar = tqdm(tasks, desc="Processing videos", unit="video")
-
-    for video_name in progress_bar:
-        progress_bar.set_description(f"Processing {video_name}")
-
-        # Check if already processed
-        output_check = Path(OUTPUT_BASE_PATH) / video_name / f'{video_name}_fixation_merged_filtered_v2.csv'
-        if Path(output_check).exists():
-            skipped += 1
-            progress_bar.write(f"⏭️  SKIPPING: {video_name} (already processed)")
-            progress_bar.set_postfix({
-                'Success': successful,
-                'Skipped': skipped,
-                'Failed': failed
-            })
-            continue
-
-        try:
-            # Load video data
-            video_data = process_single_video(video_name, BASE_DATA_PATH, VIDEO_BASE_PATH, dataset='egoexo')
-            if video_data is None:
-                progress_bar.write(f"Skipping {video_name} due to missing data")
-                failed += 1
-                continue
-
-            # Process video completely
-            result = process_video_complete(video_data, OUTPUT_BASE_PATH, no_viz=no_viz, is_lab=True)
-            results.append(result)
-
-            if result['num_episodes'] == 'skipped':
-                skipped += 1
-                progress_bar.write(f"⏭ Skipped {video_name} (already processed)")
-            else:
-                successful += 1
-                progress_bar.write(f"✓ Successfully processed {video_name}")
-
-        except Exception as e:
-            progress_bar.write(f"✗ Error processing {video_name}: {e}")
-            failed += 1
-            continue
-
-        # Update progress bar with current stats
-        progress_bar.set_postfix({
-            'Success': successful,
-            'Skipped': skipped,
-            'Failed': failed,
-            'Success Rate': f"{successful/(successful+skipped+failed)*100:.1f}%" if (successful+skipped+failed) > 0 else "0%"
-        })
-
-    # Summary
-    print(f"\n{'='*60}")
-    print(f"EGOEXO LAB BATCH PROCESSING COMPLETE")
-    print(f"{'='*60}")
-    print(f"Total videos: {len(tasks)}")
-    print(f"Successful: {successful}")
-    print(f"Skipped: {skipped}")
-    print(f"Failed: {failed}")
-    if len(tasks) > 0:
-        print(f"Success rate: {successful/len(tasks)*100:.1f}%")
-        print(f"Skip rate: {skipped/len(tasks)*100:.1f}%")
-
-    return results
-
-
-def process_egoexo_kitchen(reverse=False, no_viz=False):
-    """Process EgoExoLearn Kitchen dataset"""
-    print("🚀 Starting EgoExoLearn Kitchen Sequence Filtering")
-    print("=" * 60)
-
-    # Base paths for EgoExoLearn Kitchen
-    BASE_DATA_PATH = Path(PIPELINE_DIR) / 'final_data' / 'egoexo' / 'metadata' / 'kitchen_160'
-    VIDEO_BASE_PATH = Path(PIPELINE_DIR) / 'raw_gaze_dataset' / 'egoexolearn' / 'full'
-    OUTPUT_BASE_PATH = Path(PIPELINE_DIR) / 'final_data' / 'egoexo' / 'metadata' / 'kitchen_160'
-
-    # Get all video tasks
-    tasks = sorted([task for task in [p.name for p in Path(BASE_DATA_PATH).iterdir()]
-             if (Path(BASE_DATA_PATH) / task).is_dir()])
-
-    # Reverse order if requested
-    if reverse:
-        tasks = tasks[::-1]
-        print("⏪ Processing videos in REVERSE order")
-
-    print(f"Found {len(tasks)} kitchen video tasks to process")
-    print(f"Starting batch processing of {len(tasks)} videos...")
-
-    results = []
-    successful = 0
-    failed = 0
-    skipped = 0
-
-    # Use tqdm for progress tracking
-    progress_bar = tqdm(tasks, desc="Processing videos", unit="video")
-
-    for video_name in progress_bar:
-        progress_bar.set_description(f"Processing {video_name}")
-
-        # Check if already processed
-        output_check = Path(OUTPUT_BASE_PATH) / video_name / f'{video_name}_fixation_merged_filtered_v2.csv'
-        if Path(output_check).exists():
-            skipped += 1
-            progress_bar.write(f"⏭️  SKIPPING: {video_name} (already processed)")
-            progress_bar.set_postfix({
-                'Success': successful,
-                'Skipped': skipped,
-                'Failed': failed
-            })
-            continue
-
-        try:
-            # Load video data
-            video_data = process_single_video(video_name, BASE_DATA_PATH, VIDEO_BASE_PATH, dataset='kitchen')
-            if video_data is None:
-                progress_bar.write(f"Skipping {video_name} due to missing data")
-                failed += 1
-                continue
-
-            # Process video completely
-            result = process_video_complete(video_data, OUTPUT_BASE_PATH, no_viz=no_viz, is_lab=False)
-            results.append(result)
-
-            if result['num_episodes'] == 'skipped':
-                skipped += 1
-                progress_bar.write(f"⏭ Skipped {video_name} (already processed)")
-            else:
-                successful += 1
-                progress_bar.write(f"✓ Successfully processed {video_name}")
-
-        except Exception as e:
-            progress_bar.write(f"✗ Error processing {video_name}: {e}")
-            failed += 1
-            continue
-
-        # Update progress bar with current stats
-        progress_bar.set_postfix({
-            'Success': successful,
-            'Skipped': skipped,
-            'Failed': failed,
-            'Success Rate': f"{successful/(successful+skipped+failed)*100:.1f}%" if (successful+skipped+failed) > 0 else "0%"
-        })
-
-    # Summary
-    print(f"\n{'='*60}")
-    print(f"EGOEXO KITCHEN BATCH PROCESSING COMPLETE")
-    print(f"{'='*60}")
-    print(f"Total videos: {len(tasks)}")
-    print(f"Successful: {successful}")
-    print(f"Skipped: {skipped}")
-    print(f"Failed: {failed}")
-    if len(tasks) > 0:
-        print(f"Success rate: {successful/len(tasks)*100:.1f}%")
-        print(f"Skip rate: {skipped/len(tasks)*100:.1f}%")
-
-    return results
-
-
-def process_holoassist(reverse=False, no_viz=False):
-    """Process HoloAssist dataset"""
-    print("🚀 Starting HoloAssist Sequence Filtering")
-    print("=" * 60)
-
-    # Base paths for HoloAssist
-    BASE_DATA_PATH = Path(PIPELINE_DIR) / 'final_data' / 'holoassist' / 'metadata'
-    VIDEO_BASE_PATH = Path(PIPELINE_DIR) / 'raw_gaze_dataset' / 'holoassist' / 'full'
-    OUTPUT_BASE_PATH = Path(PIPELINE_DIR) / 'final_data' / 'holoassist' / 'metadata'
-
-    # Get all video tasks
-    tasks = sorted([task for task in [p.name for p in Path(BASE_DATA_PATH).iterdir()]
-             if (Path(BASE_DATA_PATH) / task).is_dir()])
-
-    # Reverse order if requested
-    if reverse:
-        tasks = tasks[::-1]
-        print("⏪ Processing videos in REVERSE order")
-
-    print(f"Found {len(tasks)} video tasks to process")
-    print(f"Starting batch processing of {len(tasks)} videos...")
-
-    results = []
-    successful = 0
-    failed = 0
-    skipped = 0
-
-    # Use tqdm for progress tracking
-    progress_bar = tqdm(tasks, desc="Processing videos", unit="video")
-
-    for video_name in progress_bar:
-        progress_bar.set_description(f"Processing {video_name}")
-
-        # Check if already processed
-        output_check = Path(OUTPUT_BASE_PATH) / video_name / f'{video_name}_fixation_merged_filtered_v2.csv'
-        if Path(output_check).exists():
-            skipped += 1
-            progress_bar.write(f"⏭️  SKIPPING: {video_name} (already processed)")
-            progress_bar.set_postfix({
-                'Success': successful,
-                'Skipped': skipped,
-                'Failed': failed
-            })
-            continue
-
-        try:
-            # Load video data
-            video_data = process_single_video(video_name, BASE_DATA_PATH, VIDEO_BASE_PATH, dataset='holoassist')
-            if video_data is None:
-                progress_bar.write(f"Skipping {video_name} due to missing data")
-                failed += 1
-                continue
-
-            # Process video completely
-            result = process_video_complete(video_data, OUTPUT_BASE_PATH, no_viz=no_viz)
-            results.append(result)
-
-            if result['num_episodes'] == 'skipped':
-                skipped += 1
-                progress_bar.write(f"⏭ Skipped {video_name} (already processed)")
-            else:
-                successful += 1
-                progress_bar.write(f"✓ Successfully processed {video_name}")
-
-        except Exception as e:
-            progress_bar.write(f"✗ Error processing {video_name}: {e}")
-            failed += 1
-            continue
-
-        # Update progress bar with current stats
-        progress_bar.set_postfix({
-            'Success': successful,
-            'Skipped': skipped,
-            'Failed': failed,
-            'Success Rate': f"{successful/(successful+skipped+failed)*100:.1f}%" if (successful+skipped+failed) > 0 else "0%"
-        })
-
-    # Summary
-    print(f"\n{'='*60}")
-    print(f"HOLOASSIST BATCH PROCESSING COMPLETE")
-    print(f"{'='*60}")
-    print(f"Total videos: {len(tasks)}")
-    print(f"Successful: {successful}")
-    print(f"Skipped: {skipped}")
-    print(f"Failed: {failed}")
-    if len(tasks) > 0:
-        print(f"Success rate: {successful/len(tasks)*100:.1f}%")
-        print(f"Skip rate: {skipped/len(tasks)*100:.1f}%")
-
-    return results
-
-
-def process_ego4d(reverse=False, no_viz=False):
-    """Process Ego4D dataset"""
-    print("🚀 Starting Ego4D Sequence Filtering")
-    print("=" * 60)
-
-    # Base paths for Ego4D
-    BASE_DATA_PATH = Path(PIPELINE_DIR) / 'final_data' / 'ego4d' / 'metadata'
-    VIDEO_BASE_PATH = Path(PIPELINE_DIR) / 'raw_gaze_dataset' / 'ego4d' / 'v2' / 'gaze_videos' / 'v2' / 'full_scale'
-    OUTPUT_BASE_PATH = Path(PIPELINE_DIR) / 'final_data' / 'ego4d' / 'metadata'
-
-    # Get all video tasks
-    tasks = sorted([task for task in [p.name for p in Path(BASE_DATA_PATH).iterdir()]
-             if (Path(BASE_DATA_PATH) / task).is_dir()])
-
-    # Reverse order if requested
-    if reverse:
-        tasks = tasks[::-1]
-        print("⏪ Processing videos in REVERSE order")
-
-    print(f"Found {len(tasks)} video tasks to process")
-    print(f"Starting batch processing of {len(tasks)} videos...")
-
-    results = []
-    successful = 0
-    failed = 0
-    skipped = 0
-
-    # Use tqdm for progress tracking
-    progress_bar = tqdm(tasks, desc="Processing videos", unit="video")
-
-    for video_name in progress_bar:
-        progress_bar.set_description(f"Processing {video_name}")
-
-        # Check if already processed
-        output_check = Path(OUTPUT_BASE_PATH) / video_name / f'{video_name}_fixation_merged_filtered_v2.csv'
-        if Path(output_check).exists():
-            skipped += 1
-            progress_bar.write(f"⏭️  SKIPPING: {video_name} (already processed)")
-            progress_bar.set_postfix({
-                'Success': successful,
-                'Skipped': skipped,
-                'Failed': failed
-            })
-            continue
-
-        try:
-            # Load video data
-            video_data = process_single_video(video_name, BASE_DATA_PATH, VIDEO_BASE_PATH, dataset='ego4d')
-            if video_data is None:
-                progress_bar.write(f"Skipping {video_name} due to missing data")
-                failed += 1
-                continue
-
-            # Process video completely
-            result = process_video_complete(video_data, OUTPUT_BASE_PATH, no_viz=no_viz)
-            results.append(result)
-
-            if result['num_episodes'] == 'skipped':
-                skipped += 1
-                progress_bar.write(f"⏭ Skipped {video_name} (already processed)")
-            else:
-                successful += 1
-                progress_bar.write(f"✓ Successfully processed {video_name}")
-
-        except Exception as e:
-            progress_bar.write(f"✗ Error processing {video_name}: {e}")
-            failed += 1
-            continue
-
-        # Update progress bar with current stats
-        progress_bar.set_postfix({
-            'Success': successful,
-            'Skipped': skipped,
-            'Failed': failed,
-            'Success Rate': f"{successful/(successful+skipped+failed)*100:.1f}%" if (successful+skipped+failed) > 0 else "0%"
-        })
-
-    # Summary
-    print(f"\n{'='*60}")
-    print(f"EGO4D BATCH PROCESSING COMPLETE")
-    print(f"{'='*60}")
-    print(f"Total videos: {len(tasks)}")
-    print(f"Successful: {successful}")
-    print(f"Skipped: {skipped}")
-    print(f"Failed: {failed}")
-    if len(tasks) > 0:
-        print(f"Success rate: {successful/len(tasks)*100:.1f}%")
-        print(f"Skip rate: {skipped/len(tasks)*100:.1f}%")
-
-    return results
+    return results, adapter.merge_dataset, adapter.merge_base_path
 
 
 def main():
     """Main execution function with dataset selection"""
     parser = argparse.ArgumentParser(description='Sequence filtering: merge and filter consecutive similar episodes')
-    parser.add_argument('--dataset', type=str, choices=['egtea', 'ego4d', 'egoexo', 'egoexo-lab', 'kitchen', 'holoassist'],
+    parser.add_argument('--dataset', type=str, choices=get_dataset_choices(),
                         default="egtea",
                         help='Dataset to process: egtea, ego4d, egoexo, egoexo-lab, kitchen, or holoassist')
     parser.add_argument('--reverse', action='store_true',
                         help='Process videos in reverse order (useful for parallel processing)')
     parser.add_argument('--no-viz', action='store_true',
                         help='Skip GIF generation for faster processing')
+    parser.add_argument('--force', action='store_true',
+                        help='Reprocess videos even when outputs already exist')
 
     args = parser.parse_args()
 
-    merge_dataset, merge_base_path = get_merge_config(args.dataset)
+    args.no_viz = True
 
-    if args.dataset == 'egtea':
-        results = process_egtea(reverse=args.reverse, no_viz=args.no_viz)
-    elif args.dataset == 'ego4d':
-        results = process_ego4d(reverse=args.reverse, no_viz=args.no_viz)
-    elif args.dataset == 'egoexo':
-        results = process_egoexo(reverse=args.reverse, no_viz=args.no_viz)
-    elif args.dataset == 'egoexo-lab':
-        results = process_egoexo_lab(reverse=args.reverse, no_viz=args.no_viz)
-    elif args.dataset == 'kitchen':
-        results = process_egoexo_kitchen(reverse=args.reverse, no_viz=args.no_viz)
-    elif args.dataset == 'holoassist':
-        results = process_holoassist(reverse=args.reverse, no_viz=args.no_viz)
-    else:
-        print(f"Unknown dataset: {args.dataset}")
-        print("Please choose 'egtea', 'ego4d', 'egoexo', 'egoexo-lab', 'kitchen', or 'holoassist'")
-        return None
+    args.force = True
 
-    return results, merge_dataset, merge_base_path
+    pipeline_dir = Path(Const.processed_data_root)
+
+    results, merge_dataset, merge_base_path = process_dataset(
+        args.dataset,
+        pipeline_dir,
+        reverse=args.reverse,
+        no_viz=args.no_viz,
+        force=args.force,
+    )
+
+    print_final_summary(results, merge_dataset, merge_base_path, pipeline_dir)
+    return results
 
 
-def get_merge_config(dataset):
-    """Return the total_metadata merge target and source directory."""
-    configs = {
-        'egtea': ('egtea', Path(PIPELINE_DIR) / 'final_data' / 'egtea' / 'metadata'),
-        'ego4d': ('ego4d', Path(PIPELINE_DIR) / 'final_data' / 'ego4d' / 'metadata'),
-        'egoexo': ('egoexo', Path(PIPELINE_DIR) / 'final_data' / 'egoexo' / 'metadata'),
-        'egoexo-lab': ('egoexo', Path(PIPELINE_DIR) / 'final_data' / 'egoexo' / 'metadata' / 'lab'),
-        'kitchen': ('egoexo', Path(PIPELINE_DIR) / 'final_data' / 'egoexo' / 'metadata' / 'kitchen_160'),
-        'holoassist': ('holoassist', Path(PIPELINE_DIR) / 'final_data' / 'holoassist' / 'metadata'),
-    }
-    return configs[dataset]
+def print_final_summary(results, merge_dataset, merge_base_path, pipeline_dir):
+    print(f"\n{'='*60}")
+    print(f"FINAL SUMMARY")
+    print(f"{'='*60}")
+
+    if not results:
+        print("[ERROR] No videos were processed")
+        return
+
+    successful = len([r for r in results if r is not None and r['num_episodes'] != 'skipped'])
+    skipped = len([r for r in results if r is not None and r['num_episodes'] == 'skipped'])
+    failed = len(results) - successful - skipped
+    print(f"[OK] Successfully processed: {successful} videos")
+    print(f"[SKIP] Skipped (already exists): {skipped} videos")
+    print(f"[ERROR] Failed: {failed} videos")
+
+    if successful > 0:
+        print("\nSample output files:")
+        for result in results[:3]:
+            if result and result['num_episodes'] != 'skipped':
+                print(f"  - {result['data_dir']}/{result['video_name']}_fixation_merged_filtered_v2.csv")
+
+        print(f"\n{'='*60}")
+        print("Merging all video results into total_metadata.csv...")
+        print(f"{'='*60}")
+        merge_all_metadata(merge_dataset, merge_base_path, pipeline_dir)
 
 
 # =============================================================================
@@ -1454,38 +925,4 @@ def get_merge_config(dataset):
 # =============================================================================
 
 if __name__ == "__main__":
-    # Process all videos in the metadata directory
-    main_result = main()
-    if main_result is None:
-        results = None
-        merge_dataset = None
-        merge_base_path = None
-    else:
-        results, merge_dataset, merge_base_path = main_result
-
-    if results is not None:
-        print(f"\n{'='*60}")
-        print(f"FINAL SUMMARY")
-        print(f"{'='*60}")
-
-        if results:
-            successful = len([r for r in results if r is not None and r['num_episodes'] != 'skipped'])
-            skipped = len([r for r in results if r is not None and r['num_episodes'] == 'skipped'])
-            failed = len(results) - successful - skipped
-            print(f"✅ Successfully processed: {successful} videos")
-            print(f"⏭ Skipped (already exists): {skipped} videos")
-            print(f"❌ Failed: {failed} videos")
-
-            if successful > 0:
-                print(f"\n📁 Sample output files:")
-                for result in results[:3]:  # Show first 3 results
-                    if result and result['num_episodes'] != 'skipped':
-                        print(f"  - {result['data_dir']}/{result['video_name']}_fixation_merged_filtered_v2.csv")
-
-                # Merge all video results into a single total_metadata.csv
-                print(f"\n{'='*60}")
-                print("📊 Merging all video results into total_metadata.csv...")
-                print(f"{'='*60}")
-                merge_all_metadata(merge_dataset, merge_base_path)
-        else:
-            print("❌ No videos were processed")
+    main()
