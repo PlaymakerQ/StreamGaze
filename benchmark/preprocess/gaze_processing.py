@@ -1,4 +1,4 @@
-"""
+﻿"""
 Gaze processing functions for EGTEA dataset
 """
 
@@ -354,7 +354,7 @@ def extract_fixation_segments(df, radius_thresh=0.05, duration_thresh=0.5, gap_t
             gap_duration = timestamps[i] - timestamps[i - 1]
 
             if gap_duration <= gap_thresh:
-                # Short flick — ignore and continue
+                # Short flick 鈥?ignore and continue
                 i += 1
                 continue
 
@@ -414,7 +414,7 @@ def detect_saccade_segments_ivt_dispersion(
 
     saccade_mask = np.zeros(len(gaze_xs), dtype=bool)
 
-    # Step 1: velocity 기반 마스크 생성
+    # Step 1: create a velocity-based mask
     for i in range(1, len(gaze_xs)):
         dt = timestamps[i] - timestamps[i - 1]
         if dt <= 0:
@@ -425,7 +425,7 @@ def detect_saccade_segments_ivt_dispersion(
         if v > velocity_thresh:
             saccade_mask[i] = True
 
-    # Step 2: 연속 구간 -> saccade 후보
+    # Step 2: convert consecutive ranges to saccade candidates
     saccade_segments = []
     in_segment = False
     start_idx = 0
@@ -452,7 +452,7 @@ def detect_saccade_segments_ivt_dispersion(
                         })
                 in_segment = False
 
-    # 마지막 구간 처리
+    # Process the final segment
     if in_segment:
         end_idx = len(saccade_mask) - 1
         duration = timestamps[end_idx] - timestamps[start_idx]
@@ -492,9 +492,9 @@ def extract_confusion_segments(df, duration_thresh=0.5):
     # Use I-VT + Dispersion method with stricter parameters for confusion detection
     confusion_segments = detect_saccade_segments_ivt_dispersion(
         gaze_xs, gaze_ys, timestamps,
-        velocity_thresh=0.01,       # 속도 기준 (낮은 값으로 더 민감하게)
-        min_duration=2.5,             # 최소 2.5초 - confusion은 긴 saccade
-        dispersion_thresh=0.1       # 공간적 분산 임계값
+        velocity_thresh=0.01,       # velocity threshold, lower is more sensitive
+        min_duration=2.5,           # minimum 2.5 seconds for long confusion saccades
+        dispersion_thresh=0.1       # spatial dispersion threshold
     )
     
     print(f"Confusion (refined saccade) segments extracted: {len(confusion_segments)}")

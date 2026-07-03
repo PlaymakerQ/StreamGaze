@@ -17,8 +17,6 @@ from utils.config import get_dataset_choices, load_dataset_configs, str2bool
 #   python step1_extract_fixation.py --dataset holoassist --fps 24.46 --no-viz
 #   python step1_extract_fixation.py --dataset holoassist --fps 24.46 --viz-only  # Only regenerate visualization
 
-DATASET_CHOICES = get_dataset_choices()
-
 
 def print_visualization_mode(viz_only=False, skip_viz=False):
     """Print the current visualization mode."""
@@ -137,7 +135,7 @@ def main():
     parser = argparse.ArgumentParser(description='Process gaze metadata for different datasets')
     parser.add_argument('--dataset', type=str,
                         default="egtea",
-                        choices=DATASET_CHOICES,
+                        choices=get_dataset_choices(),
                         help='Dataset to process')
     parser.add_argument('--fps', type=float, default=None,
                         help='Override the FPS from configs/dataset.yaml')

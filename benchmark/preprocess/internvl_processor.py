@@ -167,15 +167,13 @@ class InternVLProcessor:
         except Exception as e:
             return {"error": f"Analysis failed: {str(e)}"}
 
-# Global processor instance
-_processor = None
-
 def get_processor():
-    """Get or create global processor instance"""
-    global _processor
-    if _processor is None:
-        _processor = InternVLProcessor()
-    return _processor
+    """Get or create the cached processor instance."""
+    processor = getattr(get_processor, "processor", None)
+    if processor is None:
+        processor = InternVLProcessor()
+        get_processor.processor = processor
+    return processor
 
 def extract_objects_and_scene_from_video_clip_internvl(
     video_path: str,
@@ -1062,23 +1060,21 @@ Focus on objects/people outside the masked center area. Return only valid JSON. 
         return self.analyze_video_clip_two_stage(video_path, gaze_x, gaze_y, start_time, end_time, fov_radius, save_images, show_images, object_pool)
 
 
-# Global processor instance for v2
-_processor_v2 = None
-
 def get_processor_v2(
         model_name="OpenGVLab/InternVL3_5-38B", gpu_id=None):
-    """Get or create global processor v2 instance"""
-    global _processor_v2
+    """Get or create the cached processor v2 instance."""
+    processor = getattr(get_processor_v2, "processor", None)
     if (
-        _processor_v2 is None
-        or getattr(_processor_v2, "model_path", None) != model_name
-        or getattr(_processor_v2, "gpu_id", None) != gpu_id
+        processor is None
+        or getattr(processor, "model_path", None) != model_name
+        or getattr(processor, "gpu_id", None) != gpu_id
     ):
-        _processor_v2 = InternVLProcessor_v2(
+        processor = InternVLProcessor_v2(
             model_path=model_name,
             gpu_id=gpu_id
         )
-    return _processor_v2
+        get_processor_v2.processor = processor
+    return processor
 
 def extract_objects_and_scene_from_video_clip_internvl_v2(
     video_path: str,

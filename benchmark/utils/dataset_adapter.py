@@ -1,4 +1,4 @@
-"""Shared dataset adapters for benchmark processing steps."""
+﻿"""Shared dataset adapters for benchmark processing steps."""
 
 from dataclasses import dataclass, field
 import json
@@ -17,7 +17,6 @@ from preprocess import (
 )
 from utils.config import get_dataset_step_config
 
-PIPELINE_DIR = Const.processed_data_root
 
 STEP1_LABELS = {
     'egtea': {
@@ -107,7 +106,7 @@ def build_fine_grained_action_data(annotations):
 class EgteaAdapter(DatasetAdapter):
     def __init__(self):
         super().__init__('egtea')
-        self.base_dir = Path(PIPELINE_DIR) / "raw_gaze_dataset" / self.data_name
+        self.base_dir = Path(Const.processed_data_root) / "raw_gaze_dataset" / self.data_name
         self.video_dir = Path(self.base_dir) / "videos"
         self.gaze_dir = Path(self.base_dir) / "gaze_data"
         self.output_dir = None
@@ -149,10 +148,10 @@ class EgteaAdapter(DatasetAdapter):
 class Ego4DAdapter(DatasetAdapter):
     def __init__(self):
         super().__init__('ego4d')
-        self.base_dir = Path(PIPELINE_DIR) / "raw_gaze_dataset" / self.data_name / "v2"
+        self.base_dir = Path(Const.processed_data_root) / "raw_gaze_dataset" / self.data_name / "v2"
         self.video_dir = Path(self.base_dir) / "gaze_videos" / "v2" / "full_scale"
         self.gaze_dir = Path(self.base_dir) / "gaze"
-        self.output_dir = Path(PIPELINE_DIR) / "final_data" / self.data_name / "metadata"
+        self.output_dir = Path(Const.processed_data_root) / "final_data" / self.data_name / "metadata"
 
     def prepare(self):
         print("Note: Ego4D processing without action data")
@@ -184,11 +183,11 @@ class Ego4DAdapter(DatasetAdapter):
 class EgoExoAdapter(DatasetAdapter):
     def __init__(self):
         super().__init__('egoexo')
-        self.base_dir = Path(PIPELINE_DIR) / "raw_gaze_dataset" / "egoexolearn" / "full"
+        self.base_dir = Path(Const.processed_data_root) / "raw_gaze_dataset" / "egoexolearn" / "full"
         self.video_dir = self.base_dir
         self.gaze_dir = Path(self.base_dir) / "gazes_30fps_npy"
         self.annotation_dir = Path(self.base_dir) / "annotation"
-        self.output_dir = Path(PIPELINE_DIR) / "final_data" / self.data_name / "metadata"
+        self.output_dir = Path(Const.processed_data_root) / "final_data" / self.data_name / "metadata"
 
     def iter_tasks(self):
         video_files = sorted(Path(self.video_dir).glob("*.mp4"))
@@ -234,11 +233,11 @@ class EgoExoAdapter(DatasetAdapter):
 class EgoExoFineGrainedAdapter(DatasetAdapter):
     def __init__(self, data_name):
         super().__init__(data_name)
-        self.base_dir = Path(PIPELINE_DIR) / "raw_gaze_dataset" / "egoexolearn" / "full"
+        self.base_dir = Path(Const.processed_data_root) / "raw_gaze_dataset" / "egoexolearn" / "full"
         self.video_dir = self.base_dir
         self.gaze_dir = Path(self.base_dir) / "gazes_30fps_npy"
         self.fine_annotation_file = (
-            Path(PIPELINE_DIR)
+            Path(Const.processed_data_root)
             / "raw_gaze_dataset"
             / "egoexolearn"
             / "annotations"
@@ -285,7 +284,7 @@ class EgoExoFineGrainedAdapter(DatasetAdapter):
 class EgoExoLabAdapter(EgoExoFineGrainedAdapter):
     def __init__(self):
         super().__init__('egoexo-lab')
-        self.output_dir = Path(PIPELINE_DIR) / "final_data" / "egoexo" / "metadata" / "lab"
+        self.output_dir = Path(Const.processed_data_root) / "final_data" / "egoexo" / "metadata" / "lab"
 
     def prepare_fine_grained_subset(self):
         self.annotations = self.fine_annotations_df[self.fine_annotations_df['scene'] == 'lab'].copy()
@@ -299,7 +298,7 @@ class EgoExoLabAdapter(EgoExoFineGrainedAdapter):
 class EgoExoKitchenAdapter(EgoExoFineGrainedAdapter):
     def __init__(self):
         super().__init__('kitchen')
-        self.output_dir = Path(PIPELINE_DIR) / "final_data" / "egoexo" / "metadata" / "kitchen_160"
+        self.output_dir = Path(Const.processed_data_root) / "final_data" / "egoexo" / "metadata" / "kitchen_160"
 
     def prepare(self):
         print("Scanning kitchen_160 directory for existing videos...")
@@ -323,8 +322,8 @@ class EgoExoKitchenAdapter(EgoExoFineGrainedAdapter):
 class HoloAssistAdapter(DatasetAdapter):
     def __init__(self):
         super().__init__('holoassist')
-        self.base_dir = Path(PIPELINE_DIR) / "raw_gaze_dataset" / self.data_name / "full"
-        self.output_dir = Path(PIPELINE_DIR) / "final_data" / self.data_name / "metadata"
+        self.base_dir = Path(Const.processed_data_root) / "raw_gaze_dataset" / self.data_name / "full"
+        self.output_dir = Path(Const.processed_data_root) / "final_data" / self.data_name / "metadata"
         self.annotation_file = Path(self.base_dir) / "data-annnotation-trainval-v1_1.json"
         self.annotation_data = None
         self.valid_sessions = []

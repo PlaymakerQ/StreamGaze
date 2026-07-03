@@ -1,33 +1,24 @@
-import pandas as pd
+﻿import pandas as pd
 import json
 import random
 
 # Set random seed for reproducibility
 random.seed(42)
 
-# ========================================
-# Qwen3 Model Setup (configured by step3_qa_gen.py)
-# ========================================
-qwen_model_name = None
-qwen_generate_fn = None
-
-
 def configure_qwen_model(model_name, generate_fn):
     """Use the Qwen model already loaded by step3_qa_gen.py."""
-    global qwen_model_name, qwen_generate_fn
-    qwen_model_name = model_name
-    qwen_generate_fn = generate_fn
-    print(f"Qwen model configured for future.py: {qwen_model_name}")
+    qwen3_generate.model_name = model_name
+    qwen3_generate.generate_fn = generate_fn
+    print(f"Qwen model configured for future.py: {qwen3_generate.model_name}")
 
-# Global cache for action conversions (across all videos)
-ACTION_CONVERSION_CACHE = {}
 
 def qwen3_generate(prompt, max_tokens=500, temperature=0.3):
     """Helper function to call Qwen3 model"""
-    if qwen_generate_fn is None:
+    generate_fn = getattr(qwen3_generate, 'generate_fn', None)
+    if generate_fn is None:
         raise RuntimeError("Qwen model is not configured. Call configure_qwen_model() before generation.")
 
-    return qwen_generate_fn(prompt, max_tokens=max_tokens, temperature=temperature)
+    return generate_fn(prompt, max_tokens=max_tokens, temperature=temperature)
 
 # ========================================
 # FUTURE PREDICTION QA FUNCTIONS
@@ -36,7 +27,6 @@ def qwen3_generate(prompt, max_tokens=500, temperature=0.3):
 # 1. Future Action Prediction
 def generate_future_action_qa(scanpath_obj_dict, video_path, video_categories='EGTEA', lookback_window=3):
     """
-    미래 행동 예측: 최근 N개의 fixations를 보고 다음 action 예측
     Based on the last N fixations, what action will the user do next?
     
     Filtering criteria:
@@ -85,7 +75,7 @@ def generate_future_action_qa(scanpath_obj_dict, video_path, video_categories='E
     print(f"    - Found {len(action_indices)} action timestamps in timeline")
     
     if len(action_indices) < 2:
-        print(f"    ⚠️  Skipping: Need at least 2 actions, found {len(action_indices)}")
+        print(f"    [WARN] Skipping: Need at least 2 actions, found {len(action_indices)}")
         return []
     
     # Collect all actions (for wrong answer options)
@@ -94,9 +84,12 @@ def generate_future_action_qa(scanpath_obj_dict, video_path, video_categories='E
     print(f"    - Found {len(all_actions)} unique actions")
     
     if len(all_actions) < 4:
-        print(f"    ⚠️  Skipping: Need at least 4 unique actions for multiple choice, found {len(all_actions)}")
+        print(f"    [WARN] Skipping: Need at least 4 unique actions for multiple choice, found {len(all_actions)}")
         return []
     
+    action_conversion_cache = getattr(generate_future_action_qa, 'action_conversion_cache', {})
+    generate_future_action_qa.action_conversion_cache = action_conversion_cache
+
     # Action conversion cache (convert only when needed)
     action_to_natural = {}
     conversion_count = [0]  # mutable counter for nested function
@@ -104,12 +97,12 @@ def generate_future_action_qa(scanpath_obj_dict, video_path, video_categories='E
     def get_natural_action(action):
         """Lazy conversion: convert only needed actions"""
         if action not in action_to_natural:
-            if action not in ACTION_CONVERSION_CACHE:
+            if action not in action_conversion_cache:
                 conversion_count[0] += 1
                 print(f"      [Convert #{conversion_count[0]}] {action}", end='')
-                ACTION_CONVERSION_CACHE[action] = convert_action_to_natural_language(action)
-                print(f" → {ACTION_CONVERSION_CACHE[action]}")
-            action_to_natural[action] = ACTION_CONVERSION_CACHE[action]
+                action_conversion_cache[action] = convert_action_to_natural_language(action)
+                print(f" -> {action_conversion_cache[action]}")
+            action_to_natural[action] = action_conversion_cache[action]
         return action_to_natural[action]
     
     # Calculate response_time (ts is now (start, end) tuple)
@@ -165,7 +158,7 @@ def generate_future_action_qa(scanpath_obj_dict, video_path, video_categories='E
         fixation_sequence = list(dict.fromkeys(fixation_sequence))
         
         # Convert fixation sequence to string for duplicate checking
-        sequence_key = " → ".join(str(obj) for obj in fixation_sequence[-lookback_window:])
+        sequence_key = " -> ".join(str(obj) for obj in fixation_sequence[-lookback_window:])
         if sequence_key in seen_sequences:
             filter_stats['filtered_duplicate_sequence'] += 1
             continue
@@ -231,7 +224,7 @@ def generate_future_action_qa(scanpath_obj_dict, video_path, video_categories='E
                                 'timestamp': format_time(t_start)  # Use start time
                             })
         
-        context_str = " → ".join(str(obj) for obj in fixation_sequence[-lookback_window:])
+            context_str = " -> ".join(str(obj) for obj in fixation_sequence[-lookback_window:])
         
         # Convert options to natural sentences (only needed ones!)
         natural_options = [f"{chr(65+i)}. {get_natural_action(choice)}" for i, choice in enumerate(all_choices)]
@@ -259,9 +252,9 @@ def generate_future_action_qa(scanpath_obj_dict, video_path, video_categories='E
     } for q in questions]
     
     # Print filtering statistics
-    print(f"    ✓ Generated {len(result)} action prediction QA")
-    print(f"    ✓ Converted {conversion_count[0]} new actions (cache: {len(ACTION_CONVERSION_CACHE)} total)")
-    print(f"    📊 Filtering statistics:")
+    print(f"    [OK] Generated {len(result)} action prediction QA")
+    print(f"    [OK] Converted {conversion_count[0]} new actions (cache: {len(action_conversion_cache)} total)")
+    print("    Filtering statistics:")
     print(f"       - Total candidates: {filter_stats['total_candidates']}")
     print(f"       - Filtered (no FOV objects): {filter_stats['filtered_no_fov_objects']}")
     print(f"       - Filtered (no future action): {filter_stats['filtered_no_future_action']}")
@@ -275,14 +268,14 @@ def generate_future_action_qa(scanpath_obj_dict, video_path, video_categories='E
 # 2. Object Remind
 def generate_object_remind_qa(scanpath_obj_dict, video_path, video_categories='EGTEA'):
     """
-    Object Remind: 특정 object가 등장할 때 알려주는 기능
+    Object Remind: notify the user when a specific object appears.
     
     Args:
         scanpath_obj_dict: {timestamp: [fov_objects, outside_objects]}
         
     Returns:
-        easy_qa_list: FOV objects (사용자가 직접 본 objects)
-        hard_qa_list: Outside objects (시야 밖 objects)
+        easy_qa_list: FOV objects directly observed by the user.
+        hard_qa_list: Objects outside the field of view.
     """
     print("  [Future] Generating object remind QA...")
     
@@ -359,7 +352,7 @@ def generate_object_remind_qa(scanpath_obj_dict, video_path, video_categories='E
     
     # 3. Extract appearance times for each object
     def get_object_appearances(scanpath_dict):
-        """Object별 등장 시간 리스트 반환
+        """Return appearance time ranges for each object.
         Args:
             scanpath_dict: {(start, end): [fov_objects, outside_objects], ...}
         Returns:
@@ -380,11 +373,11 @@ def generate_object_remind_qa(scanpath_obj_dict, video_path, video_categories='E
     # 4. Filter furniture
     print(f"    - Filtering furniture from {len(unique_fov_objects)} FOV objects...")
     filtered_fov_objects = filter_furniture_with_qwen3(list(unique_fov_objects))
-    print(f"      → {len(filtered_fov_objects)} FOV objects after filtering")
+    print(f"      -> {len(filtered_fov_objects)} FOV objects after filtering")
     
     print(f"    - Filtering furniture from {len(unique_out_objects)} Outside objects...")
     filtered_out_objects = filter_furniture_with_qwen3(list(unique_out_objects))
-    print(f"      → {len(filtered_out_objects)} Outside objects after filtering")
+    print(f"      -> {len(filtered_out_objects)} Outside objects after filtering")
     
     # 5. Get question start time from entire timeline
     all_time_keys = list(scanpath_fov_obj.keys()) + list(scanpath_out_obj.keys())
@@ -466,16 +459,16 @@ def generate_object_remind_qa(scanpath_obj_dict, video_path, video_categories='E
                 
                 # type: check if actually fixating at realtime
                 # "Monitor my gaze and alert me when I gaze on the <obj>"
-                # → Should alert if gazing at object at realtime (type=1)
+                # Should alert if gazing at object at realtime (type=1)
                 eval_type = 0
                 for start_sec, end_sec in all_appearance_time_keys:
                     if start_sec <= realtime_sec <= end_sec:
                         eval_type = 1
-                        print(f"      [DEBUG] realtime={realtime_sec:.2f} → type=1 (fixating: [{start_sec:.2f}, {end_sec:.2f}])")
+                        print(f"      [DEBUG] realtime={realtime_sec:.2f} -> type=1 (fixating: [{start_sec:.2f}, {end_sec:.2f}])")
                         break
                 
                 if eval_type == 0:
-                    print(f"      [DEBUG] realtime={realtime_sec:.2f} → type=0 (not fixating)")
+                    print(f"      [DEBUG] realtime={realtime_sec:.2f} -> type=0 (not fixating)")
                 
                 test_info.append({
                     'realtime': format_time(int(realtime_sec)),
@@ -571,7 +564,7 @@ def generate_object_remind_qa(scanpath_obj_dict, video_path, video_categories='E
                 
                 # type: check if object exists in scene at realtime
                 # "Watch the scene and alert me when the <obj> appears"
-                # → Should alert if object is in scene at realtime (type=1)
+                # Should alert if object is in scene at realtime (type=1)
                 eval_type = 0
                 for start_sec, end_sec in all_appearance_time_keys:
                     if start_sec <= realtime_sec <= end_sec:
@@ -612,6 +605,6 @@ def generate_object_remind_qa(scanpath_obj_dict, video_path, video_categories='E
                 'video': video_path
             })
     
-    print(f"    ✓ Generated {len(easy_qa_list)} easy remind QA and {len(hard_qa_list)} hard remind QA")
+    print(f"    [OK] Generated {len(easy_qa_list)} easy remind QA and {len(hard_qa_list)} hard remind QA")
     return easy_qa_list, hard_qa_list
 

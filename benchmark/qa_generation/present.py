@@ -1,4 +1,4 @@
-import pandas as pd
+﻿import pandas as pd
 import numpy as np
 import json, random
 from pprint import pprint
@@ -9,25 +9,20 @@ from tqdm import tqdm
 from typing import List, Dict
 import re
 
-# Qwen3 model setup (configured by step3_qa_gen.py)
-model_name = None
-qwen_generate_fn = None
-
-
 def configure_qwen_model(qwen_model_name, generate_fn):
     """Use the Qwen model already loaded by step3_qa_gen.py."""
-    global model_name, qwen_generate_fn
-    model_name = qwen_model_name
-    qwen_generate_fn = generate_fn
-    print(f"Qwen model configured for present.py: {model_name}")
+    qwen3_generate.model_name = qwen_model_name
+    qwen3_generate.generate_fn = generate_fn
+    print(f"Qwen model configured for present.py: {qwen3_generate.model_name}")
 
 
 def qwen3_generate(prompt, max_tokens=500, temperature=0.3):
     """Helper function to call Qwen3 model."""
-    if qwen_generate_fn is None:
+    generate_fn = getattr(qwen3_generate, 'generate_fn', None)
+    if generate_fn is None:
         raise RuntimeError("Qwen model is not configured. Call configure_qwen_model() before generation.")
 
-    return qwen_generate_fn(prompt, max_tokens=max_tokens, temperature=temperature)
+    return generate_fn(prompt, max_tokens=max_tokens, temperature=temperature)
 
 def safe_json_parse(gpt_output): 
     """Strip code fences then parse JSON.""" 
@@ -185,7 +180,7 @@ def safe_json_parse_from_csv(json_str):
     """
     if pd.isna(json_str) or not json_str:
         return None
-        
+
     try:
         # Try JSON first
         return json.loads(json_str)
@@ -205,9 +200,8 @@ def safe_json_parse_from_csv(json_str):
                 import ast
                 return ast.literal_eval(json_str)
             except:
-                print(f"⚠️ JSON 파싱 실패: {json_str[:100]}...")
+                print(f"[WARN] JSON parsing failed: {json_str[:100]}...")
                 return None
-
 # Extract unique objects from the three fields
 def extract_unique_objects_from_fields(fixation_df):
     """
@@ -534,7 +528,7 @@ def generate_present_object_identify_MCQ_difficulty_updated(
             
             # Hard mode: If not enough outside_fov objects, skip this task
             if len(distractors) < (num_options - 1):
-                print(f"⚠️ Hard mode: Not enough outside_fov objects for '{obj}' (need {num_options-1}, got {len(distractors)}).")
+                print(f"[WARN] Hard mode: Not enough outside_fov objects for '{obj}' (need {num_options-1}, got {len(distractors)}).")
                 print(f"   Representative object: {obj}")
                 print(f"   Outside FOV objects: {outside_fov_objects}")
                 print(f"   Cropped area objects: {cropped_area_objects_in_scene}")

@@ -1,4 +1,4 @@
-"""Step 2 dataset adapters for InternVL object extraction."""
+﻿"""Step 2 dataset adapters for InternVL object extraction."""
 
 import json
 import math
@@ -11,7 +11,6 @@ from constants import Const
 from utils.config import get_dataset_step_config
 
 
-PIPELINE_DIR = Const.processed_data_root
 
 STEP2_LABELS = {
     'egtea': {
@@ -91,10 +90,10 @@ class BaseInternVLObjectAdapter:
         self.video_base_dir = self.build_video_base_dir()
 
     def build_base_dir(self):
-        return Path(PIPELINE_DIR) / 'processed_data' / self.data_name / 'metadata'
+        return Path(Const.processed_data_root) / 'processed_data' / self.data_name / 'metadata'
 
     def build_video_base_dir(self):
-        return Path(PIPELINE_DIR) / 'raw_gaze_dataset' / self.data_name
+        return Path(Const.processed_data_root) / 'raw_gaze_dataset' / self.data_name
 
     def build_video_path(self, video_name):
         return Path(self.video_base_dir) / f'{video_name}.mp4'
@@ -241,7 +240,7 @@ class EgteaInternVLObjectAdapter(BaseInternVLObjectAdapter):
         super().__init__('egtea')
 
     def build_video_base_dir(self):
-        return Path(PIPELINE_DIR) / 'raw_gaze_dataset' / self.data_name / 'videos'
+        return Path(Const.processed_data_root) / 'raw_gaze_dataset' / self.data_name / 'videos'
 
 
 class Ego4DInternVLObjectAdapter(BaseInternVLObjectAdapter):
@@ -250,7 +249,7 @@ class Ego4DInternVLObjectAdapter(BaseInternVLObjectAdapter):
 
     def build_video_base_dir(self):
         return (
-            Path(PIPELINE_DIR)
+            Path(Const.processed_data_root)
             / 'raw_gaze_dataset'
             / self.data_name
             / 'v2'
@@ -265,7 +264,7 @@ class EgoExoInternVLObjectAdapter(BaseInternVLObjectAdapter):
         super().__init__(data_name)
 
     def build_video_base_dir(self):
-        return Path(PIPELINE_DIR) / 'raw_gaze_dataset' / 'egoexolearn' / 'full'
+        return Path(Const.processed_data_root) / 'raw_gaze_dataset' / 'egoexolearn' / 'full'
 
 
 class HoloAssistInternVLObjectAdapter(BaseInternVLObjectAdapter):
@@ -273,7 +272,7 @@ class HoloAssistInternVLObjectAdapter(BaseInternVLObjectAdapter):
         super().__init__('holoassist')
 
     def build_video_base_dir(self):
-        return Path(PIPELINE_DIR) / 'raw_gaze_dataset' / self.data_name / 'full'
+        return Path(Const.processed_data_root) / 'raw_gaze_dataset' / self.data_name / 'full'
 
     def build_video_path(self, video_name):
         return Path(self.video_base_dir) / video_name / 'Export_py' / 'Video_pitchshift.mp4'
@@ -328,7 +327,7 @@ class EgoExoLabInternVLObjectAdapter(EgoExoInternVLObjectAdapter):
         super().__init__('egoexo-lab')
 
     def build_base_dir(self):
-        return Path(PIPELINE_DIR) / 'processed_data' / 'egoexo' / 'metadata' / 'lab'
+        return Path(Const.processed_data_root) / 'processed_data' / 'egoexo' / 'metadata' / 'lab'
 
     def load_fixation_dataset(self, csv_path, video_name):
         fixation_dataset = pd.read_csv(
@@ -383,7 +382,7 @@ class EgoExoKitchenInternVLObjectAdapter(EgoExoInternVLObjectAdapter):
         super().__init__('kitchen')
 
     def build_base_dir(self):
-        return Path(PIPELINE_DIR) / 'processed_data' / 'egoexo' / 'metadata' / 'kitchen_160'
+        return Path(Const.processed_data_root) / 'processed_data' / 'egoexo' / 'metadata' / 'kitchen_160'
 
     def should_process_task(self, video_name):
         return video_name == self.debug_video_name

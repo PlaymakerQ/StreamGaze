@@ -1,4 +1,4 @@
-"""Step 1.5 dataset adapters for fixation filtering."""
+﻿"""Step 1.5 dataset adapters for fixation filtering."""
 
 import json
 from pathlib import Path
@@ -10,7 +10,6 @@ from funcs.path_funcs import build_output_dir
 from utils.config import get_dataset_step_config
 
 
-PIPELINE_DIR = Const.processed_data_root
 
 STEP1_5_LABELS = {
     'egtea': {
@@ -60,8 +59,8 @@ class BaseFilteringAdapter:
     """Dataset-specific Step 1.5 configuration with a shared batch interface."""
 
     def __init__(self, data_name):
-        self.processed_root = Path(PIPELINE_DIR) / 'processed_data'
-        self.raw_root = Path(PIPELINE_DIR) / 'raw_gaze_dataset'
+        self.processed_root = Path(Const.processed_data_root) / 'processed_data'
+        self.raw_root = Path(Const.processed_data_root) / 'raw_gaze_dataset'
         self.data_name = data_name
         if not data_name:
             raise ValueError(f"{self.__class__.__name__} must define data_name")

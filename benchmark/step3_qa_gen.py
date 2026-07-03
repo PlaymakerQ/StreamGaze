@@ -7,21 +7,21 @@ Usage:
     python step3_qa_gen_v2.py --dataset egoexo \
         --metadata-file path/to/metadata.csv \
         --video-base-dir path/to/EgoExoLearn \
-        --save-path os.path.join(PIPELINE_DIR, 'final_data') + '/'egoexo/qa/FINAL_afterhuma_egokitchen2 \
+        --save-path os.path.join(PIPELINE_DIR, 'processed_data') + '/'egoexo/qa/FINAL_afterhuma_egokitchen2 \
         --action-file path/to/EgoExoLearn/annotation
     
 
     # ===== Egoexo with custom paths (all tasks) =====
     CUDA_VISIBLE_DEVICES=0,1,2 python step3_qa_gen_v2.py --dataset egoexo \
-        --metadata-file os.path.join(PIPELINE_DIR, 'final_data') + '/'egoexo/total_metadata_after_human_all_omithuman_FINAL.csv \
+        --metadata-file os.path.join(PIPELINE_DIR, 'processed_data') + '/'egoexo/total_metadata_after_human_all_omithuman_FINAL.csv \
         --video-base-dir path/to/EgoExoLearn \
-        --save-path os.path.join(PIPELINE_DIR, 'final_data') + '/'egoexo/qa/FINAL_afterhuman \
+        --save-path os.path.join(PIPELINE_DIR, 'processed_data') + '/'egoexo/qa/FINAL_afterhuman \
         --action-file path/to/EgoExoLearn/annotation
     
     CUDA_VISIBLE_DEVICES=3,4,5 python step3_qa_gen_v2.py --dataset egoexo \
-        --metadata-file os.path.join(PIPELINE_DIR, 'final_data') + '/'egoexo/total_metadata_before_human_all_omithuman_FINAL.csv \
+        --metadata-file os.path.join(PIPELINE_DIR, 'processed_data') + '/'egoexo/total_metadata_before_human_all_omithuman_FINAL.csv \
         --video-base-dir path/to/EgoExoLearn \
-        --save-path os.path.join(PIPELINE_DIR, 'final_data') + '/'egoexo/qa/FINAL_beforehuman \
+        --save-path os.path.join(PIPELINE_DIR, 'processed_data') + '/'egoexo/qa/FINAL_beforehuman \
         --action-file path/to/EgoExoLearn/annotation
     
     CUDA_VISIBLE_DEVICES=6,7 python step3_qa_gen_v2.py --dataset ego4d 
@@ -31,9 +31,7 @@ Usage:
 
 """
 
-# Get pipeline directory dynamically
 from constants import Const
-PIPELINE_DIR = Const.processed_data_root
 
 import pandas as pd
 import nncore
@@ -56,33 +54,9 @@ from qa_generation.present import (
     configure_qwen_model as configure_present_qwen_model,
     Present_object_identity_attribute
 )
-from transformers import AutoProcessor
-import torch
-
-QWEN3_VL_MODELS = {
-    "1B":   "Qwen/Qwen3-VL-1B-Instruct",
-    "2B":   "Qwen/Qwen3-VL-2B-Instruct",
-    "4B":   "Qwen/Qwen3-VL-4B-Instruct",
-    "8B":   "Qwen/Qwen3-VL-8B-Instruct",
-    "30B":  "Qwen/Qwen3-VL-30B-A3B-Instruct",
-}
-
-DEFAULT_QWEN_MODEL = "2B"
-
-
-def resolve_qwen_model_name(model_name):
-    """Resolve a model size alias or pass through a full Hugging Face model name."""
-    return QWEN3_VL_MODELS.get(model_name, model_name)
-
-
-def get_qwen_model_class(model_name):
-    """Choose the dense or MoE Qwen3-VL model class for the requested checkpoint."""
-    if "A3B" in model_name:
-        from transformers import Qwen3VLMoeForConditionalGeneration
-        return Qwen3VLMoeForConditionalGeneration
-
-    from transformers import Qwen3VLForConditionalGeneration
-    return Qwen3VLForConditionalGeneration
+from step_utils.qwen_model import DEFAULT_QWEN_MODEL, Qwen3VLModel
+from step_utils.qa_generation_adapter import get_qa_generation_adapter_class
+from utils.config import load_dataset_configs
 
 
 # Helper function for safe JSON parsing
@@ -285,79 +259,7 @@ def create_scanpath_dictionaries(fixation_dataset, video_actions, dataset='egtea
     return scanpath_obj_dict
 
 
-class Qwen3VLClient:
-    """Wrapper class to use Qwen3-VL like OpenAI client"""
-    
-    def __init__(self, model_name="Qwen/Qwen3-VL-30B-A3B-Instruct"):
-        print(f"Loading Qwen3-VL model: {model_name}...")
-        model_class = get_qwen_model_class(model_name)
-        self.model = model_class.from_pretrained(
-            model_name,
-            torch_dtype=torch.bfloat16,
-            attn_implementation="flash_attention_2",
-            device_map="auto",
-        )
-        self.processor = AutoProcessor.from_pretrained(model_name)
-        print("Model loaded successfully!")
-    
-    class ChatCompletions:
-        def __init__(self, model, processor):
-            self.model = model
-            self.processor = processor
-        
-        def create(self, model=None, messages=None, temperature=0.3, max_tokens=300, **kwargs):
-            """OpenAI-compatible interface for chat completions"""
-            # Convert OpenAI format messages to Qwen3-VL format
-            qwen_messages = []
-            for msg in messages:
-                if isinstance(msg, dict):
-                    role = msg.get('role', 'user')
-                    content = msg.get('content', '')
-                    
-                    # Simple text-only message
-                    qwen_messages.append({
-                        'role': role,
-                        'content': [{'type': 'text', 'text': content}]
-                    })
-            
-            # Preparation for inference
-            inputs = self.processor.apply_chat_template(
-                qwen_messages,
-                tokenize=True,
-                add_generation_prompt=True,
-                return_dict=True,
-                return_tensors="pt"
-            ).to(self.model.device)
-            
-            # Inference: Generation of the output
-            generated_ids = self.model.generate(**inputs, max_new_tokens=max_tokens)
-            generated_ids_trimmed = [
-                out_ids[len(in_ids):] for in_ids, out_ids in zip(inputs.input_ids, generated_ids)
-            ]
-            output_text = self.processor.batch_decode(
-                generated_ids_trimmed, skip_special_tokens=True, clean_up_tokenization_spaces=False
-            )
-            
-            # Return OpenAI-like response
-            class Choice:
-                def __init__(self, text):
-                    self.message = type('Message', (), {'content': text})()
-            
-            class Response:
-                def __init__(self, text):
-                    self.choices = [Choice(text)]
-            
-            return Response(output_text[0] if output_text else "")
-    
-    @property
-    def chat(self):
-        class Chat:
-            def __init__(self, model, processor):
-                self.completions = Qwen3VLClient.ChatCompletions(model, processor)
-        return Chat(self.model, self.processor)
-
-
-if __name__ == "__main__": 
+def main():
     ''' 
     Generate QA tasks for all videos
     '''
@@ -385,13 +287,18 @@ if __name__ == "__main__":
                        choices=['present', 'past', 'future', 'all'],
                        default=['all'],
                        help='Task types to generate: present, past, future, or all (default: all)')
+    default_qwen_model = Qwen3VLModel(DEFAULT_QWEN_MODEL)
     parser.add_argument('--qwen_model_name', '--qwen-model-name',
-                       default=DEFAULT_QWEN_MODEL,
-                       choices=list(QWEN3_VL_MODELS.keys()) + list(QWEN3_VL_MODELS.values()),
-                       help=f'Qwen3-VL model size or full model name to use (default: {DEFAULT_QWEN_MODEL})')
+                       default=None,
+                       choices=list(default_qwen_model.model_choices.keys()) + list(default_qwen_model.model_choices.values()),
+                       help='Qwen3-VL model alias or full model name to use (default: dataset config qwen_model_name)')
     args = parser.parse_args()
 
     args.use_human_verified = True
+    pipeline_dir = Const.processed_data_root
+    dataset_cfg = load_dataset_configs(args.dataset)
+    adapter_cls = get_qa_generation_adapter_class(args.dataset)
+    adapter = adapter_cls(pipeline_dir, Const.data_root)
     
     # Process task selection
     if 'all' in args.tasks:
@@ -403,66 +310,35 @@ if __name__ == "__main__":
         generate_past = 'past' in args.tasks
         generate_future = 'future' in args.tasks
     
-    # Initialize Qwen3-VL model (replaces GPT-4o)
-    resolved_qwen_model_name = resolve_qwen_model_name(args.qwen_model_name)
-    print(f"[INFO] Loading Qwen3-VL model: {args.qwen_model_name} -> {resolved_qwen_model_name}")
-    client = Qwen3VLClient(model_name=resolved_qwen_model_name)
-
-    def qwen3vl_generate(prompt, max_tokens=500, temperature=0.3):
-        response = client.chat.completions.create(
-            messages=[{"role": "user", "content": prompt}],
-            temperature=temperature,
-            max_tokens=max_tokens,
-        )
-        return response.choices[0].message.content
-
-    configure_future_qwen_model(resolved_qwen_model_name, qwen3vl_generate)
-    configure_present_qwen_model(resolved_qwen_model_name, qwen3vl_generate)
-    
-    # Dataset-specific default configurations
-    default_configs = {
-        'egtea': {
-            'metadata_file': Path(PIPELINE_DIR) / 'final_data' / 'egtea' / 'total_metadata.csv',
-            'video_base_dir': Path(PIPELINE_DIR) / 'raw_gaze_dataset' / 'egtea' / 'videos',
-            'save_path': Path(PIPELINE_DIR) / 'final_data' / 'egtea' / 'qa_raw',
-            'action_file': Path(PIPELINE_DIR) / 'raw_gaze_dataset' / 'egtea' / 'raw_annotations' / 'action_labels.csv'
-        },
-        'ego4d': {
-            'metadata_file': Path(PIPELINE_DIR) / 'final_data' / 'ego4d' / 'total_metadata.csv',
-            'video_base_dir': Path(PIPELINE_DIR) / 'raw_gaze_dataset' / 'ego4d' / 'v2' / 'gaze_videos' / 'v2' / 'full_scale',
-            'save_path': Path(PIPELINE_DIR) / 'final_data' / 'ego4d' / 'qa_raw',
-            'action_file': None
-        },
-        'egoexo': {
-            'metadata_file': Path(PIPELINE_DIR) / 'final_data' / 'egoexo' / 'total_metadata.csv',
-            'video_base_dir': Path(PIPELINE_DIR) / 'raw_gaze_dataset' / 'egoexolearn' / 'full',
-            'save_path': Path(PIPELINE_DIR) / 'final_data' / 'egoexo' / 'qa_raw',
-            'action_file': Path(PIPELINE_DIR) / 'raw_gaze_dataset' / 'egoexolearn' / 'annotations'  # Directory for per-video JSON files
-        },
-        'holoassist': {
-            'metadata_file': Path(PIPELINE_DIR) / 'final_data' / 'holoassist' / 'total_metadata.csv',
-            'video_base_dir': Path(PIPELINE_DIR) / 'raw_gaze_dataset' / 'holoassist' / 'full',
-            'save_path': Path(PIPELINE_DIR) / 'final_data' / 'holoassist' / 'qa_raw',
-            'action_file': Path(PIPELINE_DIR) / 'raw_gaze_dataset' / 'holoassist' / 'full' / 'data-annnotation-trainval-v1_1.json'
-        }
-    }
-    
-    # Use command-line arguments if provided, otherwise use defaults
-    config = default_configs[args.dataset]
+    qwen_model_name = args.qwen_model_name or dataset_cfg.data.qwen_model_name
+    qwen_model = Qwen3VLModel(qwen_model_name)
+    resolved_qwen_model_name = qwen_model.model_name
+    if generate_present or generate_future:
+        qwen_model.prepare()
+        if generate_future:
+            configure_future_qwen_model(
+                resolved_qwen_model_name, qwen_model.generate
+            )
+        if generate_present:
+            configure_present_qwen_model(
+                resolved_qwen_model_name, qwen_model.generate
+            )
+    else:
+        print("[INFO] Qwen3-VL model not loaded because only past tasks were requested")
     
     # Use human-verified metadata if flag is set
     if args.use_human_verified:
-        human_verified_path = Path(Const.data_root) / 'metadata' / f'{args.dataset}.csv'
+        human_verified_path = adapter.human_verified_metadata_file()
         print(f"[INFO] Using human-verified metadata: {human_verified_path}")
         metadata_file = human_verified_path
     else:
         # Use auto-generated metadata from Step 2.5
-        auto_metadata_path = Path(PIPELINE_DIR) / 'final_data' / args.dataset / 'total_metadata.csv'
+        auto_metadata_path = adapter.default_metadata_file()
         metadata_file = args.metadata_file if args.metadata_file else auto_metadata_path
     
-    video_base_dir = args.video_base_dir if args.video_base_dir else config['video_base_dir']
-    save_path = args.save_path if args.save_path else config['save_path']
-    action_file = args.action_file if args.action_file else config['action_file']
+    video_base_dir = args.video_base_dir if args.video_base_dir else adapter.default_video_base_dir()
+    save_path = args.save_path if args.save_path else adapter.default_save_path()
+    action_file = args.action_file if args.action_file else adapter.default_action_file()
     
     print(f"\n{'='*60}")
     print(f"Configuration for {args.dataset}:")
@@ -504,6 +380,7 @@ if __name__ == "__main__":
         video_col = 'source_file'
     
     tasks = sorted(all_fixation_data[video_col].unique())
+    fixation_groups = all_fixation_data.groupby(video_col, sort=False)
     
     # Apply start_pct slicing
     if args.start_pct > 0:
@@ -514,34 +391,8 @@ if __name__ == "__main__":
     # Create save directory if it doesn't exist
     Path(save_path).mkdir(parents=True, exist_ok=True)
     
-    # Load action labels (once for all videos)
-    all_action_labels = None
-    holoassist_annotations = None
-    egoexo_annotation_dir = None
-    
-    if args.dataset == 'egtea' and action_file and Path(action_file).exists():
-        print(f"Loading action labels from: {action_file}")
-        all_action_labels = pd.read_csv(action_file,
-                                        sep=';',
-                                        skipinitialspace=True,
-                                        skiprows=1,
-                                        names=['Clip ID', 'Clip Prefix', 'Video Session', 'Starting Time (ms)', 'Ending Time (ms)', 
-                                               'Action Label', 'Verb Label', 'Noun Label(s)'])
-        all_action_labels.columns = all_action_labels.columns.str.strip()
-        all_action_labels['start_time_sec'] = all_action_labels['Starting Time (ms)'] / 1000.0
-        all_action_labels['end_time_sec'] = all_action_labels['Ending Time (ms)'] / 1000.0
-        print(f"[OK] Loaded {len(all_action_labels)} action labels")
-    elif args.dataset == 'egoexo' and action_file and Path(action_file).exists():
-        print(f"EgoExo annotation directory: {action_file}")
-        egoexo_annotation_dir = action_file
-        print(f"[OK] Will load per-video JSON annotations from {egoexo_annotation_dir}")
-    elif args.dataset == 'holoassist' and action_file and Path(action_file).exists():
-        print(f"Loading HoloAssist annotations from: {action_file}")
-        with open(action_file, 'r') as f:
-            holoassist_annotations = json.load(f)
-        print(f"[OK] Loaded HoloAssist annotations")
-    else:
-        print(f"No action labels file for {args.dataset}")
+    # Load action labels once for all videos when the dataset provides them.
+    action_source = adapter.load_action_source(action_file)
     
     # Initialize aggregated task lists (across all videos)
     all_present_ident_tasks_easy = []
@@ -592,26 +443,8 @@ if __name__ == "__main__":
             print(f"[SKIP]  SKIPPING: Already processed in checkpoint")
             continue
         
-        # Construct video path and categories based on dataset
-        video_categories = args.dataset.upper()  # EGTEA, EGO4D, EGOEXO, HOLOASSIST
-        
-        if args.dataset == 'egtea':
-            # EGTEA uses .avi format
-            video_path = Path(video_base_dir) / f'{video_name}.avi'
-            # Fallback to .mp4 if .avi doesn't exist
-            if not Path(video_path).exists():
-                video_path = Path(video_base_dir) / f'{video_name}.mp4'
-        elif args.dataset == 'ego4d':
-            # Extract UUID from CSV filename: 'uuid_fixation_merged_filtered_v2.csv' -> 'uuid'
-            video_id = video_name.split('_fixation_')[0] if '_fixation_' in video_name else video_name.replace('.csv', '')
-            video_path = Path(video_base_dir) / f'{video_id}.mp4'
-        elif args.dataset == 'egoexo':
-            # EgoExo format: Extract UUID from CSV filename like ego4d
-            video_id = video_name.split('_fixation_')[0] if '_fixation_' in video_name else video_name.replace('.csv', '')
-            video_path = Path(video_base_dir) / f'{video_id}.mp4'
-        elif args.dataset == 'holoassist':
-            # HoloAssist video structure: video_name/Export_py/Video_pitchshift.mp4
-            video_path = Path(video_base_dir) / video_name / 'Export_py' / 'Video_pitchshift.mp4'
+        video_categories = adapter.video_categories
+        video_path = adapter.build_video_path(video_name, video_base_dir)
         
         # Check if video path exists
         if video_path is None or not Path(video_path).exists():
@@ -620,7 +453,7 @@ if __name__ == "__main__":
             continue
 
         # Filter fixation data for this video from unified metadata
-        fixation_dataset = all_fixation_data[all_fixation_data[video_col] == video_name].copy()
+        fixation_dataset = fixation_groups.get_group(video_name).copy()
         
         if len(fixation_dataset) == 0:
             print(f"[ERROR] No fixation data found for video: {video_name}")
@@ -640,74 +473,7 @@ if __name__ == "__main__":
         
         print(f"[OK] Using unified metadata with EGTEA column format")
         
-        # Filter action labels for this video
-        video_actions = pd.DataFrame()
-        if args.dataset == 'egtea' and all_action_labels is not None:
-            video_actions = all_action_labels[all_action_labels['Video Session'].str.strip() == video_name].copy()
-            print(f"Found {len(video_actions)} actions for {video_name}")
-        elif args.dataset == 'egoexo' and egoexo_annotation_dir is not None:
-            # Load per-video JSON annotation file
-            annotation_path = Path(egoexo_annotation_dir) / f"{video_name}.json"
-            if Path(annotation_path).exists():
-                try:
-                    with open(annotation_path, 'r') as f:
-                        action_data = json.load(f)
-                    print(f"   [OK] Loaded {len(action_data)} annotations from {video_name}.json")
-                    
-                    # Convert to DataFrame format
-                    action_list = []
-                    for annot in action_data:
-                        start_sec = annot.get('start', 0)
-                        end_sec = annot.get('end', 0)
-                        action_label = annot.get('textAttribute_en', '')
-                        if action_label:
-                            action_list.append({
-                                'start_time_sec': start_sec,
-                                'end_time_sec': end_sec,
-                                'Action Label': action_label
-                            })
-                    video_actions = pd.DataFrame(action_list)
-                    print(f"Found {len(video_actions)} actions for {video_name}")
-                except Exception as e:
-                    print(f"   [WARN] Failed to load annotation for {video_name}: {e}")
-                    video_actions = pd.DataFrame()
-            else:
-                print(f"   [WARN] No annotation file found: {annotation_path}")
-        elif args.dataset == 'holoassist' and holoassist_annotations is not None:
-            # Filter for current video (same structure as step1_extract_fixation.py)
-            video_action_data = None
-            for video_anno in holoassist_annotations:
-                if video_anno.get('video_name') == video_name:
-                    video_action_data = video_anno.get('events', [])
-                    # Filter for fine-grained actions only (same as step1)
-                    video_action_data = [e for e in video_action_data if e.get('label') == 'Fine grained action']
-                    print(f"   [OK] Found {len(video_action_data)} fine-grained actions")
-                    break
-            
-            if video_action_data:
-                # Convert to DataFrame format
-                action_list = []
-                for event in video_action_data:
-                    if 'attributes' in event:
-                        attrs = event['attributes']
-                        start_sec = event.get('start', 0)
-                        end_sec = event.get('end', 0)
-                        verb = attrs.get('Verb', '')
-                        noun = attrs.get('Noun', '')
-                        if verb and verb != 'none' and noun and noun != 'none':
-                            action_label = f"{verb} {noun}"
-                            action_list.append({
-                                'start_time_sec': start_sec,
-                                'end_time_sec': end_sec,
-                                'Action Label': action_label
-                            })
-                video_actions = pd.DataFrame(action_list)
-                print(f"Found {len(video_actions)} actions for {video_name}")
-            else:
-                print(f"   [WARN] No fine-grained action annotations found for {video_name}")
-                video_actions = pd.DataFrame()
-        else:
-            print(f"No action labels available for {args.dataset}")
+        video_actions = adapter.load_video_actions(video_name, action_source)
 
 
         '''
@@ -940,3 +706,7 @@ if __name__ == "__main__":
         print(f"  - {args.dataset}_future_remind_easy_tasks.json")
         print(f"  - {args.dataset}_future_remind_hard_tasks.json")
     print("  - task_summary.json")
+
+
+if __name__ == "__main__":
+    main()

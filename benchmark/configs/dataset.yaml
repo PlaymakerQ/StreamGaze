@@ -1,6 +1,7 @@
 default:
   default_fps: 30
   internvl_model_name: 1B
+  qwen_model_name: 2B
   step1:
     create_output_dir: true
     count_stats: false

@@ -1,4 +1,4 @@
-"""
+﻿"""
 Common utility functions for filtering
 """
 
@@ -15,9 +15,6 @@ QWEN3_VL_MODELS = {
 }
 DEFAULT_QWEN_MODEL = "2B"
 
-qwen_model_name = None
-qwen_model = None
-qwen_processor = None
 
 
 def resolve_qwen_model_name(model_name):
@@ -37,24 +34,24 @@ def get_qwen_model_class(model_name):
 
 def configure_qwen_model(model_name=DEFAULT_QWEN_MODEL):
     """Configure and load the Qwen3VL model used by filtering."""
-    global qwen_model_name, qwen_model, qwen_processor
-
     resolved_model_name = resolve_qwen_model_name(model_name)
-    if qwen_model is not None and qwen_processor is not None and qwen_model_name == resolved_model_name:
+    cached_model_name = getattr(configure_qwen_model, "model_name", None)
+    cached_model = getattr(configure_qwen_model, "model", None)
+    cached_processor = getattr(configure_qwen_model, "processor", None)
+    if cached_model is not None and cached_processor is not None and cached_model_name == resolved_model_name:
         return resolved_model_name
 
     print(f"Loading Qwen3VL model: {model_name} -> {resolved_model_name}")
     model_class = get_qwen_model_class(resolved_model_name)
-    qwen_model = model_class.from_pretrained(
+    configure_qwen_model.model = model_class.from_pretrained(
         resolved_model_name,
         dtype="auto",
         device_map="auto"
     )
-    qwen_processor = AutoProcessor.from_pretrained(resolved_model_name)
-    qwen_model_name = resolved_model_name
-    print(f"Qwen3VL model loaded successfully: {qwen_model_name}")
-    return qwen_model_name
-
+    configure_qwen_model.processor = AutoProcessor.from_pretrained(resolved_model_name)
+    configure_qwen_model.model_name = resolved_model_name
+    print(f"Qwen3VL model loaded successfully: {configure_qwen_model.model_name}")
+    return resolved_model_name
 # Human-related keywords
 HUMAN_KEYWORDS = ['hand', 'hands', 'finger', 'fingers', 'arm', 'arms', 
                   'foot', 'feet', 'leg', 'legs', 'body', 'face', 'head', 'person']
@@ -85,15 +82,15 @@ def is_human_related(obj_name):
 
 def get_qwen_model():
     """Get Qwen3VL model"""
-    if qwen_model is None:
+    if getattr(configure_qwen_model, "model", None) is None:
         configure_qwen_model()
-    return qwen_model
+    return configure_qwen_model.model
 
 def get_qwen_processor():
     """Get Qwen3VL processor"""
-    if qwen_processor is None:
+    if getattr(configure_qwen_model, "processor", None) is None:
         configure_qwen_model()
-    return qwen_processor
+    return configure_qwen_model.processor
 
 
 def extract_object_name(option_str):

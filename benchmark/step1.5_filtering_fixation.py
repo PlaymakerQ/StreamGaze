@@ -31,13 +31,9 @@ import argparse
 import unicodedata
 import re
 
-# Get pipeline directory dynamically
 from constants import Const
-PIPELINE_DIR = Const.processed_data_root
 from step_utils.filtering_adapter import get_filtering_adapter_class
 from utils.config import get_dataset_choices
-
-DATASET_CHOICES = get_dataset_choices()
 
 def euclidean_distance(p1, p2):
     """Calculate Euclidean distance between two points"""
@@ -618,7 +614,7 @@ def main():
     parser = argparse.ArgumentParser(description='Filter and merge fixations for different datasets')
     parser.add_argument('--dataset', type=str,
                         default="egtea",
-                        choices=DATASET_CHOICES,
+                        choices=get_dataset_choices(),
                         help='Dataset to process')
     parser.add_argument('--reverse', action='store_true',
                         help='Process videos in reverse order (useful for parallel processing)')
